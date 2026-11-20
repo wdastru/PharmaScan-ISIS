@@ -469,7 +469,12 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
                         ))
                         continue
 
+                    # NOTA: Si assume che i dati nei file di testo siano 
+                    # già stati corretti (zero-delta, allineamento) dall'utente 
+                    # prima dell'importazione. È sufficiente convertire 
+                    # le frequenze in ppm dividendo per BF1.
                     zero_corrected_ppm = [st / bf1_file for st in sat_trans_hz]
+                    
                 except Exception as e:
                     print(colored(
                         f"Error reading file {folder}: {e}",
