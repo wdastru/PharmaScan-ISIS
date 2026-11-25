@@ -396,6 +396,7 @@ def _process_bruker_folder(
             sat_trans_hz,
             source_type,
             folder_name_short,
+            ppm_axis=ppm_axis,
             skip=skip_phasing,
         )
     else:
@@ -493,6 +494,7 @@ def phase_spectra_interactive(
     sat_trans_hz: list,
     source_type: str,
     folder_label: str,
+    ppm_axis=None,
     skip: bool = False,
     prompt_cap: int = 200,
 ) -> Tuple[Dict[int, np.ndarray], List[dict]]:
@@ -536,82 +538,125 @@ def phase_spectra_interactive(
     """
     phased, auto_modes = phase_spectra_auto(unphased)
     n = len(unphased)
-    phasing_records: List[dict] = [
-        {"mode": auto_modes[i]} for i in range(n)
-    ]
 
-    if skip:
-        print(colored(
-            f"[{source_type}] {folder_label}: phasing skipped "
-            f"(ppm selection pending).",
-            "yellow",
-        ))
-        return phased, phasing_records
+    pivot_idx = {i: _find_pivot(phased[i]) for i in range(n)}
+    pivot_ppm = {
+        i: (float(ppm_axis[pivot_idx[i]]) if ppm_axis is not None else None)
+        for i in range(n)
+    }
 
-    if n == 0:
-        return phased, phasing_records
+    phasing_records = [{"mode": auto_modes[i]} for i in range(n)]
+
+    last_user_p0: Optional[float] = None
+    last_user_p1: Optional[float] = None
 
     fig = plt.figure()
     ax = fig.add_subplot(111)
 
-    def _render(idx, p0, p1):
-        s = apply_phase(unphased[idx][::-1], p0, p1)
-        ax.clear()
-        ax.plot(np.real(s))
-        ax.set_title(
-            f"[{source_type}] {folder_label} — "
-            f"spettro {idx+1}/{n} "
-            f"(sat_trans = {sat_trans_hz[idx]:.2f} Hz) "
-            f"p0={p0:+.1f} p1={p1:+.1f}"
+    def _current_spec(i):
+        if last_user_p0 is None:
+            return phased[i]                          # auto
+        return _apply_phase_pivot(
+            unphased[i][::-1], last_user_p0, last_user_p1, pivot_idx[i]
         )
+
+    def _describe(i):
+        if last_user_p0 is None:
+            return f"mode: auto ({phasing_records[i]['mode']})"
+        return f"p0={last_user_p0:+.1f}° p1={last_user_p1:+.1f}°"
+
+    def _render_spec(idx, spec, extra_label=""):
+        ax.clear()
+        ax.plot(np.real(spec))
+        pivot_label = "pivot"
+        if pivot_ppm[idx] is not None:
+            pivot_label += f" @ {pivot_ppm[idx]:.2f} ppm"
+        ax.axvline(pivot_idx[idx], color="red", linestyle="--",
+                alpha=0.4, label=pivot_label)
+        ax.set_title(
+            f"[{source_type}] {folder_label} — spettro {idx+1}/{n} "
+            f"(sat_trans = {sat_trans_hz[idx]:.2f} Hz) {extra_label}"
+        )
+        ax.legend(loc="upper right", fontsize=8)
         ax.grid(True, alpha=0.3)
         fig.canvas.draw_idle()
         plt.pause(0.01)
-
+        
     try:
-        for i in range(min(n, prompt_cap)):
-            p0 = phasing_records[i].get("p0", 0.0)
-            p1 = phasing_records[i].get("p1", 0.0)
-            _render(i, p0, p1)
-
+        for i in range(n):
             while True:
+                spec = _current_spec(i)
+                _render_spec(i, spec, _describe(i))
+
                 print(
                     f"\n[{source_type}] {folder_label} — "
                     f"spettro {i+1}/{n} "
                     f"(sat_trans = {sat_trans_hz[i]:.2f} Hz) — "
-                    f"mode: {phasing_records[i]['mode']}"
+                    f"{_describe(i)}"
                 )
                 choice = input(
-                    "  [Enter=accetta, p=rephase, s=salta il resto, "
-                    "a=accetta il resto]: "
+                    "  [Enter=accetta e passa al prossimo, "
+                    "p=rephase, a=applica a tutti i restanti, "
+                    "s=salta il resto in auto]: "
                 ).strip().lower()
 
                 if choice == "":
-                    break  # accept current, keep auto result as-is
+                    # Accetta questo spettro con i valori correnti
+                    if last_user_p0 is not None:
+                        phased[i] = spec
+                        phasing_records[i] = {
+                            "mode":      "manual",
+                            "p0":        last_user_p0,
+                            "p1":        last_user_p1,
+                            "pivot_idx": pivot_idx[i],
+                            "pivot_ppm": pivot_ppm[i],
+                        }
+                    # se last_user è None, phased[i] resta auto
+                    break
 
                 if choice == "p":
                     try:
-                        p0 = float(input("  p0 (gradi): ").strip())
-                        p1 = float(input("  p1 (gradi): ").strip())
+                        p0 = float(input("  p0 (gradi, fase AL PIVOT): ").strip())
+                        p1 = float(input("  p1 (gradi, pendenza): ").strip())
                     except ValueError:
-                        print(colored("  Valori non validi, riprova.", "red"))
+                        print(colored("  Valori non validi.", "red"))
                         continue
-                    phased[i] = apply_phase(unphased[i][::-1], p0, p1)
-                    phasing_records[i] = {
-                        "mode": "manual", "p0": p0, "p1": p1,
-                    }
-                    _render(i, p0, p1)
+                    last_user_p0, last_user_p1 = p0, p1
                     continue
 
-                if choice == "s":
-                    print(colored(
-                        "  Salto il resto: gli spettri rimanenti "
-                        "restano in auto.",
-                        "yellow",
-                    ))
+                if choice == "a":
+                    # Accetta questo + applica a tutti i restanti senza prompt
+                    for j in range(i, n):
+                        if last_user_p0 is None:
+                            # Nulla da applicare: auto-phase i restanti
+                            continue
+                        phased[j] = _apply_phase_pivot(
+                            unphased[j][::-1], last_user_p0, last_user_p1,
+                            pivot_idx[j],
+                        )
+                        phasing_records[j] = {
+                            "mode":      "manual",
+                            "p0":        last_user_p0,
+                            "p1":        last_user_p1,
+                            "pivot_idx": pivot_idx[j],
+                            "pivot_ppm": pivot_ppm[j],
+                        }
                     return phased, phasing_records
 
-                if choice == "a":
+                if choice == "s":
+                    # Accetta questo, salta il resto in auto
+                    if last_user_p0 is not None:
+                        phased[i] = spec
+                        phasing_records[i] = {
+                            "mode":      "manual",
+                            "p0":        last_user_p0,
+                            "p1":        last_user_p1,
+                            "pivot_idx": pivot_idx[i],
+                            "pivot_ppm": pivot_ppm[i],
+                        }
+                    print(colored(
+                        "  Resto del folder in auto-phase.", "yellow"
+                    ))
                     return phased, phasing_records
 
                 print(colored("  Scelta non riconosciuta.", "red"))
@@ -892,6 +937,16 @@ def collect_replicate_differences(
 # ----------------------------------------------------------------------
 # Elaborazione spettri (da FID a spettro phased)
 # ----------------------------------------------------------------------
+def _apply_phase_pivot(spec_reversed, p0_pivot, p1_pivot, pivot_idx):
+    """Apply p0/p1 with the pivot at pivot_idx (reversed/display array)."""
+    n = len(spec_reversed)
+    p0_ps = p0_pivot - p1_pivot * pivot_idx / n
+    return apply_phase(spec_reversed, p0_ps, p1_pivot)
+
+def _find_pivot(spec_reversed):
+    """Index of the most intense peak in a reversed/display spectrum."""
+    return int(np.argmax(np.abs(spec_reversed)))
+
 def apply_phase(data: np.ndarray, p0: float, p1: float) -> np.ndarray:
     """
     Apply zero-order and first-order phase correction to a complex spectrum.
