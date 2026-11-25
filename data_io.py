@@ -106,3 +106,12 @@ def load_spectra(folder: Path):
     bf1 = dic["acqus"]["BF1"]
     return dic, data, uc, ppm_axis, n_exp, bf1
 
+def _read_bruker_parameters(folder, source_type):
+    """Return (sat_trans_hz, work_offset_hz) for the given Bruker source type."""
+    if source_type == "pv":
+        return extract_parameters(folder, "method")
+    if source_type == "ts":
+        work_offset_hz = extract_parameters(folder, "acqu2")
+        sat_trans_hz  = extract_parameters(folder, "fq2list")
+        return sat_trans_hz, work_offset_hz
+    raise ValueError(f"Unsupported Bruker source type: {source_type}")
