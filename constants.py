@@ -42,6 +42,8 @@ CACHE_DIR   = _PACKAGE_ROOT / "cache"
 CONFIG_DIR  = _PACKAGE_ROOT / "configs"
 OUTPUT_DIR  = _PACKAGE_ROOT / "output"
 
+BRUKER_SOURCE_TYPES = frozenset({"pv", "ts"})
+
 # ----------------------------------------------------------------------
 # Default plot visibility dictionary
 # ----------------------------------------------------------------------
