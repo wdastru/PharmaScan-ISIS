@@ -211,17 +211,16 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
         # ---------- Bruker branch ----------
         if source_type in BRUKER_SOURCE_TYPES:   # {"pv", "ts"}
 
-            folders = entries
             group_spectra_to_plot = []  # Accumulator for this group's spectra
-            for folder in entries:
-                base_name = f"{folder.parent.name[:12]}…{folder.parent.name[-12:]}-{folder.stem}"
+            for entry in entries:
+                base_name = f"{entry.parent.name[:12]}…{entry.parent.name[-12:]}-{entry.stem}"
                 folder_name_short = base_name
                 counter = 1
                 while folder_name_short in experiments:
                     folder_name_short = f"{base_name}_{counter}"
                     counter += 1
 
-                sat_trans_hz, work_offset_hz = _read_bruker_parameters(folder, source_type)
+                sat_trans_hz, work_offset_hz = _read_bruker_parameters(entry, source_type)
 
                 if group_meta[label].get("work_offset_hz") is None:
                     group_meta[label]["work_offset_hz"] = work_offset_hz
@@ -242,7 +241,7 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
                             "yellow"
                         ))
 
-                dic, data, uc, ppm_axis, n_exp, bf1 = load_spectra(folder)
+                dic, data, uc, ppm_axis, n_exp, bf1 = load_spectra(entry)
 
                 spectra = process_spectra(data, dic, n_exp, lb_Hz=lb_Hz)
                 
@@ -258,7 +257,7 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
                     'name': folder_name_short,
                     'spectra': current_exp_spectra
                 })
-                if ppm_missing and grp_idx == 0 and folder == folders[0]:
+                if ppm_missing and grp_idx == 0 and entry == entries[0]:
                     # Show a temporary plot of the first folder so the user
                     # can select the ppm range interactively.
                     plot_spectra(
@@ -331,9 +330,8 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
                 )
 
         else:   # source_type == "text": txt data files (sat_trans_hz vs max_vals)
-            files = entries
-            for file_idx, folder in enumerate(files):
-                base_name = folder.stem
+            for file_idx, entry in enumerate(entries):
+                base_name = entry.stem
                 key = base_name
                 counter = 1
                 while key in experiments:
@@ -341,7 +339,7 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
                     counter += 1
 
                 try:
-                    data = np.loadtxt(folder, comments="#")
+                    data = np.loadtxt(entry, comments="#")
                     if data.ndim != 2 or data.shape[1] < 2:
                         raise ValueError("File must contain at least two columns.")
                     sat_trans_hz = data[:, 0].tolist()
@@ -354,7 +352,7 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
                         bf1_file = config["groups"][grp_idx]["BF1"][file_idx]
                     except (KeyError, TypeError, IndexError) as e:
                         print(colored(
-                            f"Missing/invalid BF1 for {folder}: {e}",
+                            f"Missing/invalid BF1 for {entry}: {e}",
                             "red", attrs=["bold"],
                         ))
                         continue
@@ -367,7 +365,7 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
                     
                 except Exception as e:
                     print(colored(
-                        f"Error reading file {folder}: {e}",
+                        f"Error reading file {entry}: {e}",
                         "red", attrs=["bold"],
                     ))
                     continue
