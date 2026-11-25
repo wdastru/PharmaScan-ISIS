@@ -373,11 +373,36 @@ def _process_bruker_folder(
     dic, data, uc, ppm_axis, n_exp, bf1 = load_spectra(entry)
 
     unphased = prepare_spectra(data, dic, n_exp, lb_Hz=lb_Hz)
-    spectra, phasing_modes = phase_spectra_auto(unphased)
 
-    phasing_records = {
-        i: {"mode": phasing_modes[i]} for i in range(n_exp)
-    }
+    phasing_mode = config.get("phasing_mode", "auto")
+    if phasing_mode == "slider":
+        print(colored(
+            "Warning: 'slider' mode is not available yet; using 'console'.",
+            "yellow",
+        ))
+        phasing_mode = "console"
+    if phasing_mode not in ("auto", "console"):
+        print(colored(
+            f"Warning: unknown phasing_mode '{phasing_mode}'; using 'auto'.",
+            "yellow",
+        ))
+        phasing_mode = "auto"
+
+    skip_phasing = state["ppm_missing"] and is_first_folder_of_first_group
+
+    if phasing_mode == "console":
+        spectra, phasing_records = phase_spectra_interactive(
+            unphased,
+            sat_trans_hz,
+            source_type,
+            folder_name_short,
+            skip=skip_phasing,
+        )
+    else:
+        spectra, phasing_modes = phase_spectra_auto(unphased)
+        phasing_records = [
+            {"mode": phasing_modes[i]} for i in range(n_exp)
+        ]
 
     # Accumulate for the group-level plot
     current_exp_spectra = []
@@ -459,6 +484,141 @@ def _process_bruker_folder(
     )
 
     return folder_name_short, experiment_entry
+
+# ----------------------------------------------------------------------
+# Phasing interattivo (Stage 1: console)
+# ----------------------------------------------------------------------
+def phase_spectra_interactive(
+    unphased: Dict[int, np.ndarray],
+    sat_trans_hz: list,
+    source_type: str,
+    folder_label: str,
+    skip: bool = False,
+    prompt_cap: int = 200,
+) -> Tuple[Dict[int, np.ndarray], List[dict]]:
+    """
+    Console-driven interactive per-spectrum phasing.
+
+    The user is shown each spectrum in turn (reversed, i.e. display
+    orientation) and may accept it, re-enter p0/p1 to rephase, skip the
+    rest of the folder, or accept all remaining spectra.
+
+    Parameters
+    ----------
+    unphased : Dict[int, np.ndarray]
+        Output of prepare_spectra (un-reversed, un-phased).
+    sat_trans_hz : list
+        Saturation frequencies, for display only.
+    source_type : str
+        'pv' or 'ts', for display only.
+    folder_label : str
+        Short folder name, for display only.
+    skip : bool
+        If True, skip interactive review (used when ppm selection is
+        pending on the very first folder of the first group) and return
+        auto-phased spectra with mode 'auto'/'auto_fallback'.
+    prompt_cap : int
+        Safety bound on the number of prompts.
+
+    Returns
+    -------
+    (phased_display_spectra, phasing_records)
+        phasing_records is a LIST indexed by exp_idx, to survive JSON
+        round-trip without int->str key coercion:
+            [{"mode": "auto"|"auto_fallback"|"manual",
+              "p0": float (only if manual),
+              "p1": float (only if manual)}, ...]
+
+    Notes
+    -----
+    p0 and p1 are applied on the ALREADY-REVERSED spectrum, so their
+    visual sign matches the displayed axis.
+    """
+    phased, auto_modes = phase_spectra_auto(unphased)
+    n = len(unphased)
+    phasing_records: List[dict] = [
+        {"mode": auto_modes[i]} for i in range(n)
+    ]
+
+    if skip:
+        print(colored(
+            f"[{source_type}] {folder_label}: phasing skipped "
+            f"(ppm selection pending).",
+            "yellow",
+        ))
+        return phased, phasing_records
+
+    if n == 0:
+        return phased, phasing_records
+
+    fig = plt.figure()
+    ax = fig.add_subplot(111)
+
+    def _render(idx, p0, p1):
+        s = apply_phase(unphased[idx][::-1], p0, p1)
+        ax.clear()
+        ax.plot(np.real(s))
+        ax.set_title(
+            f"[{source_type}] {folder_label} — "
+            f"spettro {idx+1}/{n} "
+            f"(sat_trans = {sat_trans_hz[idx]:.2f} Hz) "
+            f"p0={p0:+.1f} p1={p1:+.1f}"
+        )
+        ax.grid(True, alpha=0.3)
+        fig.canvas.draw_idle()
+        plt.pause(0.01)
+
+    try:
+        for i in range(min(n, prompt_cap)):
+            p0 = phasing_records[i].get("p0", 0.0)
+            p1 = phasing_records[i].get("p1", 0.0)
+            _render(i, p0, p1)
+
+            while True:
+                print(
+                    f"\n[{source_type}] {folder_label} — "
+                    f"spettro {i+1}/{n} "
+                    f"(sat_trans = {sat_trans_hz[i]:.2f} Hz) — "
+                    f"mode: {phasing_records[i]['mode']}"
+                )
+                choice = input(
+                    "  [Enter=accetta, p=rephase, s=salta il resto, "
+                    "a=accetta il resto]: "
+                ).strip().lower()
+
+                if choice == "":
+                    break  # accept current, keep auto result as-is
+
+                if choice == "p":
+                    try:
+                        p0 = float(input("  p0 (gradi): ").strip())
+                        p1 = float(input("  p1 (gradi): ").strip())
+                    except ValueError:
+                        print(colored("  Valori non validi, riprova.", "red"))
+                        continue
+                    phased[i] = apply_phase(unphased[i][::-1], p0, p1)
+                    phasing_records[i] = {
+                        "mode": "manual", "p0": p0, "p1": p1,
+                    }
+                    _render(i, p0, p1)
+                    continue
+
+                if choice == "s":
+                    print(colored(
+                        "  Salto il resto: gli spettri rimanenti "
+                        "restano in auto.",
+                        "yellow",
+                    ))
+                    return phased, phasing_records
+
+                if choice == "a":
+                    return phased, phasing_records
+
+                print(colored("  Scelta non riconosciuta.", "red"))
+    finally:
+        plt.close(fig)
+
+    return phased, phasing_records
 
 # ----------------------------------------------------------------------
 # Pipeline per un singolo z-spectrum
