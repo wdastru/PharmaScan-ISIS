@@ -375,35 +375,21 @@ def _process_bruker_folder(
     unphased = prepare_spectra(data, dic, n_exp, lb_Hz=lb_Hz)
 
     phasing_mode = config.get("phasing_mode", "auto")
-    if phasing_mode == "slider":
-        print(colored(
-            "Warning: 'slider' mode is not available yet; using 'console'.",
-            "yellow",
-        ))
-        phasing_mode = "console"
-    if phasing_mode not in ("auto", "console"):
-        print(colored(
-            f"Warning: unknown phasing_mode '{phasing_mode}'; using 'auto'.",
-            "yellow",
-        ))
+    if phasing_mode not in ("auto", "console", "slider"):
+        print(colored(f"Warning: unknown phasing_mode '{phasing_mode}'; using 'auto'.", "yellow"))
         phasing_mode = "auto"
 
     skip_phasing = state["ppm_missing"] and is_first_folder_of_first_group
 
-    if phasing_mode == "console":
-        spectra, phasing_records = phase_spectra_interactive(
-            unphased,
-            sat_trans_hz,
-            source_type,
-            folder_name_short,
-            ppm_axis=ppm_axis,
-            skip=skip_phasing,
-        )
-    else:
+    if phasing_mode == "auto":
         spectra, phasing_modes = phase_spectra_auto(unphased)
-        phasing_records = [
-            {"mode": phasing_modes[i]} for i in range(n_exp)
-        ]
+        phasing_records = [{"mode": phasing_modes[i]} for i in range(n_exp)]
+    else:
+        spectra, phasing_records = phase_spectra_interactive(
+            unphased, sat_trans_hz, source_type, folder_name_short,
+            ppm_axis=ppm_axis, skip=skip_phasing,
+            phasing_mode=phasing_mode,
+        )
 
     # Accumulate for the group-level plot
     current_exp_spectra = []
@@ -489,7 +475,219 @@ def _process_bruker_folder(
 # ----------------------------------------------------------------------
 # Phasing interattivo (Stage 1: console)
 # ----------------------------------------------------------------------
+from matplotlib.widgets import Slider, Button
+
 def phase_spectra_interactive(
+    unphased, sat_trans_hz, source_type, folder_label,
+    ppm_axis=None, skip=False, phasing_mode="console",
+):
+    if phasing_mode == "slider":
+        return phase_spectra_slider(
+            unphased, sat_trans_hz, source_type, folder_label,
+            ppm_axis=ppm_axis, skip=skip,
+        )
+    return phase_spectra_console(
+        unphased, sat_trans_hz, source_type, folder_label,
+        ppm_axis=ppm_axis, skip=skip,
+    )
+
+def _phase_setup(unphased, ppm_axis, skip):
+    """
+    Shared setup for the interactive phasing functions.
+
+    Returns
+    -------
+    (phased, pivots, pivot_ppm, records, early)
+        phased     : auto-phased display spectra (reversed, phased)
+        pivots     : {exp_idx: pivot_idx}  (argmax |spec| on the auto result)
+        pivot_ppm  : {exp_idx: pivot_ppm or None}
+        records    : list of dicts, one per exp_idx, mode = 'auto'|'auto_fallback'
+        early      : True if the caller should return immediately
+                     without opening any figure (skip=True or n==0)
+    """
+    phased, auto_modes = phase_spectra_auto(unphased)
+    n = len(unphased)
+
+    pivots = {i: _find_pivot(phased[i]) for i in range(n)}
+    pivot_ppm = {
+        i: (float(ppm_axis[pivots[i]]) if ppm_axis is not None else None)
+        for i in range(n)
+    }
+    records = [{"mode": auto_modes[i]} for i in range(n)]
+    early = bool(skip) or n == 0
+
+    return phased, pivots, pivot_ppm, records, early
+
+def phase_spectra_slider(
+    unphased, sat_trans_hz, source_type, folder_label,
+    ppm_axis=None, skip=False,
+):
+    phased, pivots, pivot_ppm, records, early = _phase_setup(
+        unphased, ppm_axis, skip
+    )
+    if early:
+        return phased, records
+
+    n = len(unphased)
+    state = {"i": 0, "result": None}
+    suppress   = [True]    # blocca i callback durante set_val programmatico
+    slider_used = [False]  # l'utente ha mosso almeno uno slider?
+    last_p0, last_p1 = None, None
+
+    fig = plt.figure(figsize=(12, 7))
+
+    try:
+        mgr = fig.canvas.manager
+        if hasattr(mgr, "window"):
+            try:
+                mgr.window.raise_()          # Qt
+            except AttributeError:
+                try:
+                    mgr.window.lift()        # Tk
+                except AttributeError:
+                    pass
+    except Exception:
+        pass
+
+    ax      = fig.add_axes([0.08, 0.30, 0.88, 0.62])
+    ax_p0   = fig.add_axes([0.15, 0.17, 0.70, 0.03])
+    ax_p1   = fig.add_axes([0.15, 0.12, 0.70, 0.03])
+    bx_accept = fig.add_axes([0.15, 0.03, 0.18, 0.05])
+    bx_all    = fig.add_axes([0.41, 0.03, 0.20, 0.05])
+    bx_skip   = fig.add_axes([0.68, 0.03, 0.18, 0.05])
+    s_p0 = Slider(ax_p0, 'p0 (°)', -180.0, 180.0, valinit=0.0, valstep=0.5)
+    s_p1 = Slider(ax_p1, 'p1 (°)', -720.0, 720.0, valinit=0.0, valstep=0.5)
+    b_accept = Button(bx_accept, 'Accept')
+    b_all    = Button(bx_all,    'Apply to all')
+    b_skip   = Button(bx_skip,   'Skip rest')
+
+    line = [None]
+
+    def _current_spec(idx):
+        if not slider_used[0]:
+            return phased[idx]                          # auto o last_user già applicato
+        return _apply_phase_pivot(
+            unphased[idx][::-1], s_p0.val, s_p1.val, pivots[idx]
+        )
+
+    def _setup_render(idx):
+        ax.clear()
+        line[0], = ax.plot([], [], lw=0.9)
+        ax.axvline(pivots[idx], color='red', linestyle='--',
+                   alpha=0.4, label='pivot')
+        ax.legend(loc='upper right', fontsize=8)
+        ax.grid(True, alpha=0.3)
+        _update_render(idx)
+
+    def _update_render(idx):
+        spec = _current_spec(idx)
+        line[0].set_data(np.arange(len(spec)), np.real(spec))
+        label = (f"[{source_type}] {folder_label} — spettro {idx+1}/{n} "
+                 f"(sat_trans = {sat_trans_hz[idx]:.2f} Hz)\n")
+        if slider_used[0]:
+            label += (f"manual p0={s_p0.val:+.1f}° p1={s_p1.val:+.1f}° "
+                      f"(pivot {pivot_ppm[idx]:.2f} ppm)")
+        else:
+            label += f"auto ({records[idx]['mode']})"
+        ax.set_title(label)
+        ax.relim(); ax.autoscale_view()
+        fig.canvas.draw_idle()
+
+    def _on_slider(_):
+        if suppress[0]:
+            return
+        slider_used[0] = True
+        _update_render(state["i"])
+
+    s_p0.on_changed(_on_slider)
+    s_p1.on_changed(_on_slider)
+
+    def _enter(idx):
+        suppress[0] = True
+        if last_p0 is None:
+            s_p0.set_val(0.0)
+            s_p1.set_val(0.0)
+            slider_used[0] = False
+        else:
+            s_p0.set_val(last_p0)
+            s_p1.set_val(last_p1)
+            slider_used[0] = True
+        suppress[0] = False
+        _setup_render(idx)
+
+    def _accept(_):
+        state["result"] = "accept"
+
+    def _all(_):
+        state["result"] = "all"
+    
+    def _skip(_):
+        state["result"] = "skip"
+
+    b_accept.on_clicked(_accept)
+    b_all.on_clicked(_all)
+    b_skip.on_clicked(_skip)
+    fig.canvas.mpl_connect('key_press_event', lambda e: (
+        _accept(None) if e.key in ('enter', 'return') else
+        _all(None)    if e.key == 'a' else
+        _skip(None)   if e.key == 's' else None
+    ))
+
+    try:
+        for i in range(n):
+            state["i"] = i
+            state["result"] = None
+            _enter(i)
+
+            while state["result"] is None:
+                if not plt.fignum_exists(fig.number):
+                    state["result"] = "closed"
+                    break
+                fig.canvas.start_event_loop(0.05)
+                
+            action = state["result"]
+            manual = slider_used[0]
+            p0_now = float(s_p0.val) if manual else None
+            p1_now = float(s_p1.val) if manual else None
+            if manual:
+                last_p0, last_p1 = p0_now, p1_now
+
+            def _commit(j, p0, p1):
+                phased[j] = _apply_phase_pivot(
+                    unphased[j][::-1], p0, p1, pivots[j]
+                )
+                records[j] = {
+                    "mode": "manual", "p0": p0, "p1": p1,
+                    "pivot_idx": pivots[j], "pivot_ppm": pivot_ppm[j],
+                }
+
+            if action == "closed":
+                if manual:
+                    _commit(i, p0_now, p1_now)
+                break
+            
+            if action == "accept":
+                if manual:
+                    _commit(i, p0_now, p1_now)
+                continue
+
+            if action == "skip":
+                if manual:
+                    _commit(i, p0_now, p1_now)
+                return phased, records
+
+            if action == "all":
+                if not manual:
+                    return phased, records
+                for j in range(i, n):
+                    _commit(j, p0_now, p1_now)
+                return phased, records
+    finally:
+        plt.close(fig)
+
+    return phased, records
+
+def phase_spectra_console(
     unphased: Dict[int, np.ndarray],
     sat_trans_hz: list,
     source_type: str,
