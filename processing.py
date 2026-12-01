@@ -1034,42 +1034,74 @@ def build_common_ppm_grid(
     n_points: int = N_POINTS_FIT,
 ) -> np.ndarray:
     """
-    Build a common ppm axis covering all experiments in a group.
+    Build a common ppm axis covering the intersection of the ranges
+    spanned by all experiments in a group.
 
     Parameters
     ----------
     experiments : Dict[str, Any]
-        Dizionario degli esperimenti del gruppo. Ogni esperimento deve
-        contenere la chiave 'zero_corrected_ppm' (lista di float).
+        Dictionary containing the experiments in the group. Each experiment
+        must contain the 'zero_corrected_ppm' key (list of floats).
+
     n_points : int, optional
-        Numero di punti della griglia (default = N_POINTS_FIT).
+        Number of points in the grid (default = N_POINTS_FIT).
 
     Returns
     -------
     x_fit_ppm : np.ndarray
-        1D array di ppm da min globale a max globale, equispaziato.
+        1D array of equally spaced ppm values spanning the common
+        range shared by all experiments.
 
     Raises
     ------
     ValueError
-        Se un esperimento manca di 'zero_corrected_ppm' o se il range è invalido.
+        If an experiment is missing 'zero_corrected_ppm', if the array
+        is empty, or if the experiments do not share a valid ppm range.
     """
 
-    global_min = float('inf')
-    global_max = -float('inf')
+    if not experiments:
+        raise ValueError("No experiments provided.")
+
+    experiment_mins = []
+    experiment_maxs = []
+
     for key, entry in experiments.items():
         ppm_list = entry.get("zero_corrected_ppm")
+
         if ppm_list is None:
-            raise ValueError(f"Missing 'zero_corrected_ppm' for experiment '{key}'.")
-        ppm_arr = np.asarray(ppm_list)
+            raise ValueError(
+                f"Missing 'zero_corrected_ppm' for experiment '{key}'."
+            )
+
+        ppm_arr = np.asarray(ppm_list, dtype=float)
+
         if ppm_arr.size == 0:
-            raise ValueError(f"'zero_corrected_ppm' for '{key}' is empty.")
-        global_min = min(global_min, ppm_arr.min())
-        global_max = max(global_max, ppm_arr.max())
-    if global_min >= global_max:
-        raise ValueError(f"Invalid ppm range: min={global_min}, max={global_max}.")
-    
-    return np.linspace(global_min, global_max, n_points)
+            raise ValueError(
+                f"'zero_corrected_ppm' for experiment '{key}' is empty."
+            )
+
+        if not np.all(np.isfinite(ppm_arr)):
+            raise ValueError(
+                f"'zero_corrected_ppm' for experiment '{key}' "
+                "contains NaN or infinite values."
+            )
+
+        experiment_mins.append(float(np.min(ppm_arr)))
+        experiment_maxs.append(float(np.max(ppm_arr)))
+
+    # Limite inferiore comune: il maggiore tra tutti i minimi.
+    common_min = max(experiment_mins)
+
+    # Limite superiore comune: il minore tra tutti i massimi.
+    common_max = min(experiment_maxs)
+
+    if common_min >= common_max:
+        raise ValueError(
+            "Experiments do not share a valid ppm interval: "
+            f"common_min={common_min}, common_max={common_max}."
+        )
+
+    return np.linspace(common_min, common_max, n_points)
 
 def collect_replicate_differences(
     experiments: Dict[str, Any],
