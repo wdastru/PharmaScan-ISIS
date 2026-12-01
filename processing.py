@@ -656,6 +656,9 @@ def phase_spectra_slider(
     if early:
         return phased, records
 
+    # Last accepted manual phase correction
+    last_phase = [None]
+    
     # Initial phase parameters from autophase
     initial_p0 = records[0]["p0_pivot"]
     initial_p1 = records[0]["p1_display"]
@@ -675,8 +678,7 @@ def phase_spectra_slider(
     state = {"i": 0, "result": None}
     suppress   = [True]    # blocca i callback durante set_val programmatico
     slider_used = [False]  # l'utente ha mosso almeno uno slider?
-    last_p0, last_p1 = None, None
-
+    
     fig = plt.figure(figsize=(12, 7))
 
     try:
@@ -833,7 +835,7 @@ def phase_spectra_slider(
         label = (f"[{source_type}] {folder_label} — spettro {idx+1}/{n} "
                 f"(sat_trans = {sat_trans_hz[idx]:.2f} Hz)\n")
         
-        if slider_used[0] and (s_p0.val != 0 or s_p1.val != 0):
+        if slider_used[0]:
             label += (f"manual p0={s_p0.val:+.1f}° p1={s_p1.val:+.1f}° "
                     f"— {piv_txt}")
         else:
@@ -896,28 +898,77 @@ def phase_spectra_slider(
     s_piv.on_changed(_on_pivot)
 
     def _enter(idx):
+        """
+        Initialize sliders for the current spectrum.
+
+        Use the previous accepted manual correction when available.
+        Otherwise, use the current spectrum's autophase parameters.
+        """
 
         suppress[0] = True
 
-        # Load autophase parameters for the current spectrum.
-        s_p0.set_val(records[idx]["p0_pivot"])
-        s_p1.set_val(records[idx]["p1_display"])
+        try:
+            if last_phase[0] is not None:
 
-        pivot_value = (
-            float(ppm_axis[pivots[idx]])
-            if ppm_axis is not None
-            else pivots[idx]
-        )
+                previous = last_phase[0]
 
-        s_piv.set_val(pivot_value)
+                # Restore the previous pivot position in ppm.
+                if ppm_axis is not None and previous["pivot_ppm"] is not None:
+                    pivots[idx] = int(
+                        np.argmin(
+                            np.abs(ppm_axis - previous["pivot_ppm"])
+                        )
+                    )
 
-        # No manual modification has occurred yet.
-        slider_used[0] = False
+                p1 = previous["p1"]
 
-        suppress[0] = False
+                # Convert absolute p0 to the current pivot convention.
+                p0 = (
+                    previous["p0_absolute"]
+                    + p1 * pivots[idx] / len(unphased[idx])
+                )
+
+                # Apply the inherited phase correction.
+                slider_used[0] = True
+
+            else:
+
+                # Use autophase parameters.
+                p0 = records[idx]["p0_pivot"]
+                p1 = records[idx]["p1_display"]
+
+                slider_used[0] = False
+
+            if p0 < s_p0.valmin:
+                s_p0.valmin = p0 - 30.0
+
+            if p0 > s_p0.valmax:
+                s_p0.valmax = p0 + 30.0
+
+            s_p0.ax.set_xlim(s_p0.valmin, s_p0.valmax)
+
+            s_p0.set_val(p0)
+            s_p1.set_val(p1)
+
+            pivot_value = (
+                float(ppm_axis[pivots[idx]])
+                if ppm_axis is not None
+                else pivots[idx]
+            )
+
+            s_piv.set_val(pivot_value)
+
+            pivot_ppm[idx] = (
+                float(ppm_axis[pivots[idx]])
+                if ppm_axis is not None
+                else None
+            )
+
+        finally:
+            suppress[0] = False
 
         _setup_render(idx)
-
+        
     def _accept(_):
         state["result"] = "accept"
 
@@ -936,57 +987,147 @@ def phase_spectra_slider(
         _skip(None)   if e.key == 's' else None
     ))
 
+    def _commit(j, p0, p1, pivot_idx=None):
+        """
+        Apply and store the accepted manual phase correction.
+        """
+
+        piv = pivot_idx if pivot_idx is not None else pivots[j]
+
+        ppm = (
+            float(ppm_axis[piv])
+            if ppm_axis is not None
+            else None
+        )
+
+        phased[j] = _apply_phase_pivot(
+            unphased[j][::-1],
+            p0,
+            p1,
+            piv
+        )
+
+        records[j].update({
+            "mode": "manual",
+            "p0": float(p0),
+            "p1": float(p1),
+            "pivot_idx": piv,
+            "pivot_ppm": ppm,
+        })
+
+    def _save_last_phase(idx):
+        """
+        Store the current phase correction for subsequent spectra.
+        """
+
+        p0 = float(s_p0.val)
+        p1 = float(s_p1.val)
+
+        pivot_idx = pivots[idx]
+        npts = len(unphased[idx])
+
+        last_phase[0] = {
+            "p0_absolute": (
+                p0 - p1 * pivot_idx / npts
+            ),
+            "p1": p1,
+            "pivot_ppm": (
+                float(ppm_axis[pivot_idx])
+                if ppm_axis is not None
+                else None
+            ),
+        }
+
     try:
         for i in range(n):
+
             state["i"] = i
             state["result"] = None
+
+            # Initialize current spectrum.
             _enter(i)
 
+            # Wait for user interaction.
             while state["result"] is None:
+
                 if not plt.fignum_exists(fig.number):
                     state["result"] = "closed"
                     break
+
                 fig.canvas.start_event_loop(0.05)
-                
+
             action = state["result"]
+
             manual = slider_used[0]
+
             p0_now = float(s_p0.val) if manual else None
             p1_now = float(s_p1.val) if manual else None
-            if manual:
-                last_p0, last_p1 = p0_now, p1_now
 
-            def _commit(j, p0, p1, pivot_idx=None):
-                piv = pivot_idx if pivot_idx is not None else pivots[j]
-                ppm = float(ppm_axis[piv]) if ppm_axis is not None else None
-                phased[j] = _apply_phase_pivot(unphased[j][::-1], p0, p1, piv)
-                records[j] = {
-                    "mode": "manual", "p0": p0, "p1": p1,
-                    "pivot_idx": piv, "pivot_ppm": ppm,
-                }
-
+            # --------------------------------------------------
+            # Window closed
+            # --------------------------------------------------
             if action == "closed":
+
                 if manual:
                     _commit(i, p0_now, p1_now)
+
                 break
-            
+
+            # --------------------------------------------------
+            # Accept current spectrum
+            # --------------------------------------------------
             if action == "accept":
+
                 if manual:
+
+                    # Apply the current phase correction.
                     _commit(i, p0_now, p1_now)
+
+                    # Save it for the next spectrum.
+                    _save_last_phase(i)
+
                 continue
 
+            # --------------------------------------------------
+            # Skip remaining spectra
+            # --------------------------------------------------
             if action == "skip":
+
                 if manual:
                     _commit(i, p0_now, p1_now)
+
                 return phased, records
 
+            # --------------------------------------------------
+            # Apply current correction to all remaining spectra
+            # --------------------------------------------------
             if action == "all":
+
                 if not manual:
                     return phased, records
-                fixed_pivot = pivots[i]
+
+                p0_absolute = (
+                    p0_now
+                    - p1_now * pivots[i] / len(unphased[i])
+                )
+
                 for j in range(i, n):
-                    _commit(j, p0_now, p1_now, pivot_idx=fixed_pivot)
+                    pivot_j = pivots[j]
+
+                    p0_j = (
+                        p0_absolute
+                        + p1_now * pivot_j / len(unphased[j])
+                    )
+
+                    _commit(
+                        j,
+                        p0_j,
+                        p1_now,
+                        pivot_idx=pivot_j
+                    )
+
                 return phased, records
-            
+
     finally:
         plt.close(fig)
 
