@@ -1,6 +1,7 @@
 # test_reader_ng.py
 import numpy as np
 import pytest
+import matplotlib.pyplot as plt
 from pathlib import Path
 from scipy.integrate import simpson
 from scipy.interpolate import PchipInterpolator
@@ -22,7 +23,8 @@ from processing import (
     build_common_ppm_grid,
     collect_replicate_differences,
     _compute_group_stats,
-    replace_zero_delta
+    replace_zero_delta,
+    _set_nmr_axis_orientation
 )
 
 # ----------------------------------------------------------------------
@@ -613,3 +615,51 @@ class TestReplaceZeroDelta:
     def test_length_mismatch_raises(self):
         with pytest.raises(ValueError, match="same length"):
             replace_zero_delta([1.0, 2.0], [1.0])        
+
+class TestNMRAxisOrientation:
+    """Tests for correct NMR ppm axis orientation."""
+
+    @pytest.mark.parametrize("n_updates", [1, 2, 5, 10, 50])
+    def test_nmr_axis_orientation_remains_inverted(self, n_updates):
+        """Repeated updates must preserve the NMR ppm axis orientation."""
+
+        ppm_axis = np.linspace(10.0, -10.0, 100)
+
+        fig, ax = plt.subplots()
+
+        try:
+            for _ in range(n_updates):
+                _set_nmr_axis_orientation(ax, ppm_axis)
+
+                left, right = ax.get_xlim()
+
+                assert left > right
+                assert np.isclose(left, 10.0)
+                assert np.isclose(right, -10.0)
+
+        finally:
+            plt.close(fig)    
+
+    @pytest.mark.parametrize(
+        "ppm_axis",
+        [
+            np.linspace(10.0, -10.0, 100),
+            np.linspace(-10.0, 10.0, 100),
+        ]
+    )
+    def test_nmr_axis_orientation_independent_of_data_order(self, ppm_axis):
+        """NMR axis orientation must not depend on ppm array ordering."""
+
+        fig, ax = plt.subplots()
+
+        try:
+            _set_nmr_axis_orientation(ax, ppm_axis)
+
+            left, right = ax.get_xlim()
+
+            assert left > right
+            assert np.isclose(left, 10.0)
+            assert np.isclose(right, -10.0)
+
+        finally:
+            plt.close(fig)        

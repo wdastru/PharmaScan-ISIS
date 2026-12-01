@@ -7,6 +7,7 @@ integrali, pipeline z-spectrum, statistiche di gruppo.
 import numpy as np
 import nmrglue as ng
 import matplotlib.pyplot as plt
+from pyparsing import line
 from scipy.interpolate import PchipInterpolator
 from scipy import stats
 from typing import List, Optional, Tuple, Dict, Any
@@ -518,6 +519,14 @@ def _phase_setup(unphased, ppm_axis, skip):
 
     return phased, pivots, pivot_ppm, records, early
 
+def _set_nmr_axis_orientation(ax, ppm_axis):
+    """Ensure the ppm axis follows the NMR convention."""
+    if ppm_axis is not None:
+        ax.set_xlim(
+            float(np.max(ppm_axis)),
+            float(np.min(ppm_axis))
+        )
+
 def phase_spectra_slider(
     unphased, sat_trans_hz, source_type, folder_label,
     ppm_axis=None, skip=False,
@@ -559,7 +568,49 @@ def phase_spectra_slider(
     bx_skip   = fig.add_axes([0.68, 0.04, 0.18, 0.05])
     s_p0 = Slider(ax_p0, 'p0 (°)', -180.0, 180.0, valinit=0.0, valstep=0.5)
     s_p1 = Slider(ax_p1, 'p1 (°)', -720.0, 720.0, valinit=0.0, valstep=0.5)
-    s_piv = Slider(ax_piv, 'pivot (idx)', 0, n_points - 1, valinit=pivots[0], valstep=1, valfmt='%d')
+    
+    if ppm_axis is not None:
+        ppm_axis = np.asarray(ppm_axis, dtype=float)
+
+        if len(ppm_axis) != n_points:
+            raise ValueError(
+                "ppm_axis length does not match spectrum length."
+            )
+
+        if not np.all(np.isfinite(ppm_axis)):
+            raise ValueError(
+                "ppm_axis contains non-finite values."
+            )
+
+        ppm_steps = np.unique(ppm_axis)
+
+        s_piv = Slider(
+            ax_piv,
+            'pivot (ppm)',
+            float(ppm_steps[0]),
+            float(ppm_steps[-1]),
+            valinit=float(ppm_axis[pivots[0]]),
+            valstep=ppm_steps,
+            valfmt='%.2f'
+        )
+
+        # Reverse slider orientation to match NMR convention.
+        ax_piv.set_xlim(
+            float(ppm_steps[-1]),
+            float(ppm_steps[0])
+        )
+
+    else:
+        s_piv = Slider(
+            ax_piv,
+            'pivot (idx)',
+            0,
+            n_points - 1,
+            valinit=pivots[0],
+            valstep=1,
+            valfmt='%d'
+        )
+
     b_accept = Button(bx_accept, 'Accept')
     b_all    = Button(bx_all,    'Apply to all')
     b_skip   = Button(bx_skip,   'Skip rest')
@@ -576,43 +627,84 @@ def phase_spectra_slider(
 
     def _setup_render(idx):
         ax.clear()
-        line[0], = ax.plot([], [], lw=0.9)
-        pivot_line[0] = ax.axvline(
-            pivots[idx], color='red', linestyle='--',
-            alpha=0.4, label='pivot',
+
+        ax.set_xlabel(
+            "Chemical shift (ppm)"
+            if ppm_axis is not None
+            else "Points"
         )
+
+        if ppm_axis is not None:
+            _set_nmr_axis_orientation(ax, ppm_axis)
+                    
+        line[0], = ax.plot([], [], lw=0.9)
+        
+        pivot_x = (
+            float(ppm_axis[pivots[idx]])
+            if ppm_axis is not None
+            else pivots[idx]
+        )
+
+        pivot_line[0] = ax.axvline(
+            pivot_x,
+            color='red',
+            linestyle='--',
+            alpha=0.4,
+            label='pivot'
+        )
+
         ax.legend(loc='upper right', fontsize=8)
         ax.grid(True, alpha=0.3)
         _update_render(idx)
 
     def _update_pivot_marker(idx):
         if pivot_line[0] is not None:
-            pivot_line[0].set_xdata([pivots[idx], pivots[idx]])
+            pivot_x = (
+                float(ppm_axis[pivots[idx]])
+                if ppm_axis is not None
+                else pivots[idx]
+            )
+
+            pivot_line[0].set_xdata([pivot_x, pivot_x])
             
     def _update_render(idx):
         spec = _current_spec(idx)
-        line[0].set_data(np.arange(len(spec)), np.real(spec))
+        x_axis = (
+            ppm_axis
+            if ppm_axis is not None
+            else np.arange(len(spec))
+        )
+
+        line[0].set_data(x_axis, np.real(spec))
         piv_ppm = pivot_ppm[idx]
         piv_txt = f"pivot {piv_ppm:.2f} ppm" if piv_ppm is not None else "pivot n/a"
         label = (f"[{source_type}] {folder_label} — spettro {idx+1}/{n} "
                 f"(sat_trans = {sat_trans_hz[idx]:.2f} Hz)\n")
+        
         if slider_used[0] and (s_p0.val != 0 or s_p1.val != 0):
             label += (f"manual p0={s_p0.val:+.1f}° p1={s_p1.val:+.1f}° "
                     f"— {piv_txt}")
         else:
             label += f"auto ({records[idx]['mode']}) — {piv_txt}"
+
         ax.set_title(label)
-        ax.relim(); ax.autoscale_view()
+        ax.relim(); 
+        ax.autoscale_view()
         fig.canvas.draw_idle()
 
     def _on_pivot(val):
         if suppress[0]:
             return
+
         i = state["i"]
-        pivots[i] = int(round(val))
-        pivot_ppm[i] = (
-            float(ppm_axis[pivots[i]]) if ppm_axis is not None else None
-        )
+
+        if ppm_axis is not None:
+            pivots[i] = int(np.argmin(np.abs(ppm_axis - val)))
+            pivot_ppm[i] = float(ppm_axis[pivots[i]])
+        else:
+            pivots[i] = int(round(val))
+            pivot_ppm[i] = None
+
         _update_pivot_marker(i)
         _update_render(i)
         
@@ -632,7 +724,14 @@ def phase_spectra_slider(
             s_p0.set_val(0.0); s_p1.set_val(0.0); slider_used[0] = False
         else:
             s_p0.set_val(last_p0); s_p1.set_val(last_p1); slider_used[0] = True
-        s_piv.set_val(pivots[idx])       # <-- nuovo
+        
+        pivot_value = (
+            float(ppm_axis[pivots[idx]])
+            if ppm_axis is not None
+            else pivots[idx]
+        )
+
+        s_piv.set_val(pivot_value)
         suppress[0] = False
         _setup_render(idx)
 
@@ -788,12 +887,28 @@ def phase_spectra_console(
 
     def _render_spec(idx, spec, extra_label=""):
         ax.clear()
-        ax.plot(np.real(spec))
+        x_axis = ppm_axis if ppm_axis is not None else np.arange(len(spec))
+        ax.plot(x_axis, np.real(spec))
+        ax.set_xlabel("Chemical shift (ppm)" if ppm_axis is not None else "Points")
+        if ppm_axis is not None:
+            ax.invert_xaxis()
+
         pivot_label = "pivot"
         if pivot_ppm[idx] is not None:
             pivot_label += f" @ {pivot_ppm[idx]:.2f} ppm"
-        ax.axvline(pivot_idx[idx], color="red", linestyle="--",
-                alpha=0.4, label=pivot_label)
+        pivot_x = (
+            ppm_axis[pivot_idx[idx]]
+            if ppm_axis is not None
+            else pivot_idx[idx]
+        )
+
+        ax.axvline(
+            pivot_x,
+            color="red",
+            linestyle="--",
+            alpha=0.4,
+            label=pivot_label
+        )
         ax.set_title(
             f"[{source_type}] {folder_label} — spettro {idx+1}/{n} "
             f"(sat_trans = {sat_trans_hz[idx]:.2f} Hz) {extra_label}"
