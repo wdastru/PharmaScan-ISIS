@@ -229,14 +229,40 @@ class TestBuildCommonPpmGrid:
         """Two replicates with overlapping ppm ranges."""
         experiments = {
             "rep1": {"zero_corrected_ppm": [-2.0, 1.0, 5.0]},
-            "rep2": {"zero_corrected_ppm": [ 0.0, 3.0, 6.0]},
+            "rep2": {"zero_corrected_ppm": [0.0, 3.0, 6.0]},
         }
-        x = build_common_ppm_grid(experiments, n_points=5)
-        assert x.min() == -2.0
-        assert x.max() ==  6.0
-        assert len(x) == 5
-        assert np.allclose(x, np.linspace(-2.0, 6.0, 5))
 
+        x = build_common_ppm_grid(experiments, n_points=5)
+
+        assert x.min() == 0.0
+        assert x.max() == 5.0
+        assert len(x) == 5
+        assert np.allclose(x, np.linspace(0.0, 5.0, 5))
+        
+    def test_no_overlap(self):
+        """Raise ValueError when experiments have no overlapping ppm range."""
+        experiments = {
+            "rep1": {"zero_corrected_ppm": [-5.0, -3.0, -1.0]},
+            "rep2": {"zero_corrected_ppm": [1.0, 3.0, 5.0]},
+        }
+
+        with pytest.raises(
+            ValueError,
+            match="Experiments do not share a valid ppm interval"
+        ):
+            build_common_ppm_grid(experiments, n_points=5)
+
+    def test_identical_ranges(self):
+        """Replicates with identical ranges should preserve the full range."""
+        experiments = {
+            "rep1": {"zero_corrected_ppm": [-5.0, 0.0, 5.0]},
+            "rep2": {"zero_corrected_ppm": [-5.0, 2.0, 5.0]},
+        }
+
+        x = build_common_ppm_grid(experiments, n_points=5)
+
+        assert np.allclose(x, np.linspace(-5.0, 5.0, 5))
+        
     def test_single_replicate(self):
         """Only one replicate: range = its own min/max."""
         experiments = {
@@ -254,10 +280,13 @@ class TestBuildCommonPpmGrid:
             "a": {"zero_corrected_ppm": [1.0, 4.0]},
             "b": {"zero_corrected_ppm": [2.0, 3.0, 5.0]},
         }
+
         x = build_common_ppm_grid(experiments, n_points=10)
-        assert x.min() == 1.0
-        assert x.max() == 5.0
+
+        assert x.min() == 2.0
+        assert x.max() == 4.0
         assert len(x) == 10
+        assert np.allclose(x, np.linspace(2.0, 4.0, 10))
 
     def test_missing_zero_corrected_ppm(self):
         """Missing 'zero_corrected_ppm' raises ValueError."""
@@ -276,11 +305,15 @@ class TestBuildCommonPpmGrid:
             build_common_ppm_grid(experiments)
 
     def test_invalid_range(self):
-        """min == max raises (Invalid ppm range)."""
+        """Raise ValueError when the common ppm range has zero width."""
         experiments = {
             "a": {"zero_corrected_ppm": [5.0, 5.0]}
         }
-        with pytest.raises(ValueError, match="Invalid ppm range"):
+
+        with pytest.raises(
+            ValueError,
+            match="Experiments do not share a valid ppm interval"
+        ):
             build_common_ppm_grid(experiments)
 
 class TestCollectReplicateDifferences:
