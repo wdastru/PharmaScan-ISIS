@@ -1,5 +1,6 @@
 # test_reader_ng.py
 import numpy as np
+import nmrglue as ng
 import pytest
 import matplotlib.pyplot as plt
 from pathlib import Path
@@ -24,7 +25,9 @@ from processing import (
     collect_replicate_differences,
     _compute_group_stats,
     replace_zero_delta,
-    _set_nmr_axis_orientation
+    _set_nmr_axis_orientation,
+    _apply_phase_pivot,
+    _auto_phase_to_pivot
 )
 
 # ----------------------------------------------------------------------
@@ -662,4 +665,54 @@ class TestNMRAxisOrientation:
             assert np.isclose(right, -10.0)
 
         finally:
-            plt.close(fig)        
+            plt.close(fig)     
+
+class TestAutoPhaseConversion:
+
+    @pytest.mark.parametrize(
+        "p0_auto,p1_auto,pivot_idx",
+        [
+            (45.0, 120.0, 100),
+            (-90.0, -240.0, 250),
+            (0.0, 0.0, 512),
+            (175.0, 360.0, 800),
+        ]
+    )
+    def test_auto_phase_reconstruction(
+        self, p0_auto, p1_auto, pivot_idx
+    ):
+        """Converted parameters must reproduce the auto-phased spectrum."""
+
+        rng = np.random.default_rng(42)
+
+        spectrum = (
+            rng.normal(size=1024)
+            + 1j * rng.normal(size=1024)
+        )
+
+        expected = ng.proc_base.ps(
+            spectrum,
+            p0=p0_auto,
+            p1=p1_auto
+        )[::-1]
+
+        p0_pivot, p1_display = _auto_phase_to_pivot(
+            p0_auto,
+            p1_auto,
+            pivot_idx,
+            len(spectrum)
+        )
+
+        actual = _apply_phase_pivot(
+            spectrum[::-1],
+            p0_pivot,
+            p1_display,
+            pivot_idx
+        )
+
+        np.testing.assert_allclose(
+            actual,
+            expected,
+            rtol=1e-12,
+            atol=1e-12
+        )              

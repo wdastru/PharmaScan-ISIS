@@ -273,37 +273,77 @@ def prepare_spectra(
 
 def phase_spectra_auto(
     unphased: Dict[int, np.ndarray],
-) -> Tuple[Dict[int, np.ndarray], Dict[int, str]]:
+) -> Tuple[
+    Dict[int, np.ndarray],
+    Dict[int, str],
+    Dict[int, dict]
+]:
     """
     Auto-phase via autops(fn='acme') with fallbacks, then reverse.
 
-    Fallback order: 'acme' -> 'peak_minima' -> no phasing (p0=p1=0).
+    Fallback order:
+        'acme' -> 'peak_minima' -> no phasing (p0=p1=0).
 
     Returns
     -------
-    (phased_display_spectra, mode_per_idx)
-        phased_display_spectra : display-oriented (reversed) phased spectra,
-            byte-identical to the current process_spectra output when all
-            auto-phasing succeeds.
-        mode_per_idx : 'auto' | 'auto_fallback' per experiment, to be
-            stored in experiments[key]["phasing"].
+    phased : dict
+        Display-oriented (reversed) phased spectra.
+
+    modes : dict
+        Phasing mode for each experiment:
+        'auto' | 'auto_fallback'.
+
+    phase_params : dict
+        Optimized p0 and p1 values (degrees) for each experiment.
     """
+
     phased: Dict[int, np.ndarray] = {}
     modes: Dict[int, str] = {}
+    phase_params: Dict[int, dict] = {}
+
     for exp_idx, spectrum in unphased.items():
-        s = None
+
         try:
-            s = ng.proc_autophase.autops(spectrum, fn="acme")
+            # Primary automatic phasing: ACME
+            s, phases = ng.proc_autophase.autops(
+                spectrum,
+                fn="acme",
+                return_phases=True
+            )
+
             modes[exp_idx] = "auto"
+
         except Exception:
             try:
-                s = ng.proc_autophase.autops(spectrum, fn="peak_minima")
+                # Fallback: peak minima
+                s, phases = ng.proc_autophase.autops(
+                    spectrum,
+                    fn="peak_minima",
+                    return_phases=True
+                )
+
                 modes[exp_idx] = "auto_fallback"
+
             except Exception:
+                # Final fallback: no phasing
                 s = spectrum
+                phases = (0.0, 0.0)
+
                 modes[exp_idx] = "auto_fallback"
+
+        # Extract optimized phase parameters
+        p0, p1 = phases
+
+        # Reverse spectrum for display
         phased[exp_idx] = s[::-1]
-    return phased, modes
+
+        # Store original autophase parameters
+        phase_params[exp_idx] = {
+            "p0": float(p0),
+            "p1": float(p1),
+        }
+
+    return phased, modes, phase_params
 
 def process_spectra(
     data: np.ndarray,
@@ -311,9 +351,11 @@ def process_spectra(
     n_exp: int,
     lb_Hz: float = 0.005,
 ) -> Dict[int, np.ndarray]:
-    """Backward-compat wrapper: prepare + auto-phase. Output identical to
-    the pre-split process_spectra()."""
-    phased, _ = phase_spectra_auto(prepare_spectra(data, dic, n_exp, lb_Hz))
+    """
+    Backward-compat wrapper: prepare + auto-phase. Output identical to
+    the pre-split process_spectra().
+    """
+    phased, _, _ = phase_spectra_auto(prepare_spectra(data, dic, n_exp, lb_Hz))
     return phased
 
 def _process_bruker_folder(
@@ -383,8 +425,16 @@ def _process_bruker_folder(
     skip_phasing = state["ppm_missing"] and is_first_folder_of_first_group
 
     if phasing_mode == "auto":
-        spectra, phasing_modes = phase_spectra_auto(unphased)
-        phasing_records = [{"mode": phasing_modes[i]} for i in range(n_exp)]
+        spectra, phasing_modes, phase_params = phase_spectra_auto(unphased)
+
+        phasing_records = [
+            {
+                "mode": phasing_modes[i],
+                "p0": phase_params[i]["p0"],
+                "p1": phase_params[i]["p1"],
+            }
+            for i in range(n_exp)
+        ]
     else:
         spectra, phasing_records = phase_spectra_interactive(
             unphased, sat_trans_hz, source_type, folder_name_short,
@@ -506,15 +556,48 @@ def _phase_setup(unphased, ppm_axis, skip):
         early      : True if the caller should return immediately
                      without opening any figure (skip=True or n==0)
     """
-    phased, auto_modes = phase_spectra_auto(unphased)
+
+    phased, auto_modes, phase_params = phase_spectra_auto(unphased)
+
     n = len(unphased)
 
-    pivots = {i: _find_pivot(phased[i]) for i in range(n)}
-    pivot_ppm = {
-        i: (float(ppm_axis[pivots[i]]) if ppm_axis is not None else None)
+    pivots = {
+        i: _find_pivot(phased[i])
         for i in range(n)
     }
-    records = [{"mode": auto_modes[i]} for i in range(n)]
+
+    pivot_ppm = {
+        i: (
+            float(ppm_axis[pivots[i]])
+            if ppm_axis is not None
+            else None
+        )
+        for i in range(n)
+    }
+
+    records = []
+
+    for i in range(n):
+        p0_auto = phase_params[i]["p0"]
+        p1_auto = phase_params[i]["p1"]
+
+        p0_pivot, p1_display = _auto_phase_to_pivot(
+            p0_auto,
+            p1_auto,
+            pivots[i],
+            len(unphased[i])
+        )
+
+        records.append({
+            "mode": auto_modes[i],
+            "p0_auto": p0_auto,
+            "p1_auto": p1_auto,
+            "p0_pivot": p0_pivot,
+            "p1_display": p1_display,
+            "pivot_idx": pivots[i],
+            "pivot_ppm": pivot_ppm[i],
+        })
+
     early = bool(skip) or n == 0
 
     return phased, pivots, pivot_ppm, records, early
@@ -527,6 +610,42 @@ def _set_nmr_axis_orientation(ax, ppm_axis):
             float(np.min(ppm_axis))
         )
 
+def _auto_phase_to_pivot(p0_auto, p1_auto, pivot_idx, n_points):
+    """
+    Convert autophase parameters to the reversed-spectrum
+    convention, with p0 referenced to the selected pivot.
+
+    Parameters
+    ----------
+    p0_auto : float
+        Zero-order phase returned by nmrglue autops.
+    p1_auto : float
+        First-order phase returned by nmrglue autops.
+    pivot_idx : int
+        Pivot index in the reversed spectrum.
+    n_points : int
+        Number of spectral points.
+
+    Returns
+    -------
+    tuple[float, float]
+        (p0_pivot, p1_display), in degrees.
+    """
+
+    p1_display = -p1_auto
+
+    p0_display = (
+        p0_auto
+        + p1_auto * (n_points - 1) / n_points
+    )
+
+    p0_pivot = (
+        p0_display
+        + p1_display * pivot_idx / n_points
+    )
+
+    return float(p0_pivot), float(p1_display)
+
 def phase_spectra_slider(
     unphased, sat_trans_hz, source_type, folder_label,
     ppm_axis=None, skip=False,
@@ -536,6 +655,20 @@ def phase_spectra_slider(
     )
     if early:
         return phased, records
+
+    # Initial phase parameters from autophase
+    initial_p0 = records[0]["p0_pivot"]
+    initial_p1 = records[0]["p1_display"]
+
+    # Compute slider limits from all autophase results
+    all_p0 = [r["p0_pivot"] for r in records]
+    all_p1 = [r["p1_display"] for r in records]
+
+    p0_min = min(-180.0, min(all_p0) - 30.0)
+    p0_max = max(180.0, max(all_p0) + 30.0)
+
+    p1_min = min(-720.0, min(all_p1) - 90.0)
+    p1_max = max(720.0, max(all_p1) + 90.0)
 
     n = len(unphased)
     n_points = len(unphased[0])
@@ -566,9 +699,23 @@ def phase_spectra_slider(
     bx_accept = fig.add_axes([0.15, 0.04, 0.18, 0.05])
     bx_all    = fig.add_axes([0.41, 0.04, 0.20, 0.05])
     bx_skip   = fig.add_axes([0.68, 0.04, 0.18, 0.05])
-    s_p0 = Slider(ax_p0, 'p0 (°)', -180.0, 180.0, valinit=0.0, valstep=0.5)
-    s_p1 = Slider(ax_p1, 'p1 (°)', -720.0, 720.0, valinit=0.0, valstep=0.5)
-    
+    s_p0 = Slider(
+        ax_p0,
+        'p0 (°)',
+        p0_min,
+        p0_max,
+        valinit=initial_p0,
+        valfmt='%.2f'
+    )
+
+    s_p1 = Slider(
+        ax_p1,
+        'p1 (°)',
+        p1_min,
+        p1_max,
+        valinit=initial_p1,
+        valfmt='%.2f'
+    )  
     if ppm_axis is not None:
         ppm_axis = np.asarray(ppm_axis, dtype=float)
 
@@ -619,10 +766,15 @@ def phase_spectra_slider(
     pivot_line = [None]
 
     def _current_spec(idx):
-        if not slider_used[0] or (s_p0.val == 0 and s_p1.val == 0):
-            return phased[idx]                          # auto
+
+        if not slider_used[0]:
+            return phased[idx]
+
         return _apply_phase_pivot(
-            unphased[idx][::-1], s_p0.val, s_p1.val, pivots[idx]
+            unphased[idx][::-1],
+            float(s_p0.val),
+            float(s_p1.val),
+            pivots[idx]
         )
 
     def _setup_render(idx):
@@ -693,17 +845,42 @@ def phase_spectra_slider(
         fig.canvas.draw_idle()
 
     def _on_pivot(val):
+
         if suppress[0]:
             return
 
         i = state["i"]
 
+        old_pivot = pivots[i]
+
         if ppm_axis is not None:
-            pivots[i] = int(np.argmin(np.abs(ppm_axis - val)))
-            pivot_ppm[i] = float(ppm_axis[pivots[i]])
+            new_pivot = int(np.argmin(np.abs(ppm_axis - val)))
         else:
-            pivots[i] = int(round(val))
-            pivot_ppm[i] = None
+            new_pivot = int(round(val))
+
+        if new_pivot == old_pivot:
+            return
+
+        npts = len(unphased[i])
+
+        new_p0 = (
+            float(s_p0.val)
+            + float(s_p1.val) * (new_pivot - old_pivot) / npts
+        )
+
+        pivots[i] = new_pivot
+
+        pivot_ppm[i] = (
+            float(ppm_axis[new_pivot])
+            if ppm_axis is not None
+            else None
+        )
+
+        suppress[0] = True
+        try:
+            s_p0.set_val(new_p0)
+        finally:
+            suppress[0] = False
 
         _update_pivot_marker(i)
         _update_render(i)
@@ -719,12 +896,13 @@ def phase_spectra_slider(
     s_piv.on_changed(_on_pivot)
 
     def _enter(idx):
+
         suppress[0] = True
-        if last_p0 is None:
-            s_p0.set_val(0.0); s_p1.set_val(0.0); slider_used[0] = False
-        else:
-            s_p0.set_val(last_p0); s_p1.set_val(last_p1); slider_used[0] = True
-        
+
+        # Load autophase parameters for the current spectrum.
+        s_p0.set_val(records[idx]["p0_pivot"])
+        s_p1.set_val(records[idx]["p1_display"])
+
         pivot_value = (
             float(ppm_axis[pivots[idx]])
             if ppm_axis is not None
@@ -732,7 +910,12 @@ def phase_spectra_slider(
         )
 
         s_piv.set_val(pivot_value)
+
+        # No manual modification has occurred yet.
+        slider_used[0] = False
+
         suppress[0] = False
+
         _setup_render(idx)
 
     def _accept(_):
@@ -766,7 +949,7 @@ def phase_spectra_slider(
                 fig.canvas.start_event_loop(0.05)
                 
             action = state["result"]
-            manual = slider_used[0] and (s_p0.val != 0 or s_p1.val != 0)
+            manual = slider_used[0]
             p0_now = float(s_p0.val) if manual else None
             p1_now = float(s_p1.val) if manual else None
             if manual:
@@ -856,7 +1039,7 @@ def phase_spectra_console(
     p0 and p1 are applied on the ALREADY-REVERSED spectrum, so their
     visual sign matches the displayed axis.
     """
-    phased, auto_modes = phase_spectra_auto(unphased)
+    phased, auto_modes, phase_params = phase_spectra_auto(unphased)
     n = len(unphased)
     
     pivot_idx = {i: _find_pivot(phased[i]) for i in range(n)}
@@ -865,7 +1048,14 @@ def phase_spectra_console(
         for i in range(n)
     }
 
-    phasing_records = [{"mode": auto_modes[i]} for i in range(n)]
+    phasing_records = [
+        {
+            "mode": auto_modes[i],
+            "p0": phase_params[i]["p0"],
+            "p1": phase_params[i]["p1"],
+        }
+        for i in range(n)
+    ]
 
     last_user_p0: Optional[float] = None
     last_user_p1: Optional[float] = None
