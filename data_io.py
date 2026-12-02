@@ -106,6 +106,75 @@ def load_spectra(folder: Path):
     bf1 = dic["acqus"]["BF1"]
     return dic, data, uc, ppm_axis, n_exp, bf1
 
+def rebuild_unit_conversion(
+    dic: dict,
+    data: np.ndarray,
+    n_points: int,
+):
+    """
+    Rebuild the unit conversion and ppm axis for a processed spectrum.
+
+    The spectral width, observation frequency, and carrier are taken
+    from the original Bruker dataset. The number of points is replaced
+    with the processed spectrum size, for example after zero-filling.
+
+    Parameters
+    ----------
+    dic : dict
+        Bruker parameter dictionary returned by ng.bruker.read().
+
+    data : np.ndarray
+        Original Bruker data array.
+
+    n_points : int
+        Number of points in the processed spectrum.
+
+    Returns
+    -------
+    uc
+        nmrglue unit-conversion object for the processed spectrum.
+
+    ppm_axis : np.ndarray
+        Ppm axis having exactly n_points elements.
+
+    Raises
+    ------
+    ValueError
+        If n_points is not positive or the generated ppm axis has an
+        unexpected length.
+    """
+    n_points = int(n_points)
+
+    if n_points <= 0:
+        raise ValueError(
+            f"Processed spectrum size must be positive, got {n_points}."
+        )
+
+    # Rebuild the universal dictionary from the original acquisition
+    # parameters, then replace only the processed spectral dimension.
+    processed_udic = ng.bruker.guess_udic(dic, data)
+    processed_udic[1]["size"] = n_points
+
+    uc = ng.fileio.bruker.fileiobase.uc_from_udic(
+        processed_udic,
+        dim=1,
+    )
+
+    ppm_axis = np.asarray(uc.ppm_scale(), dtype=float)
+
+    if ppm_axis.size != n_points:
+        raise ValueError(
+            "Failed to rebuild the processed ppm axis: "
+            f"expected {n_points} points, got {ppm_axis.size}."
+        )
+
+    if not np.all(np.isfinite(ppm_axis)):
+        raise ValueError(
+            "The rebuilt ppm axis contains non-finite values."
+        )
+
+    return uc, ppm_axis
+
 def _read_bruker_parameters(folder, source_type):
     """Return (sat_trans_hz, work_offset_hz) for the given Bruker source type."""
     if source_type == "pv":
