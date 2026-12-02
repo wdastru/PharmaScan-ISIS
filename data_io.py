@@ -107,41 +107,30 @@ def load_spectra(folder: Path):
     return dic, data, uc, ppm_axis, n_exp, bf1
 
 def rebuild_unit_conversion(
-    dic: dict,
-    data: np.ndarray,
+    original_uc,
     n_points: int,
 ):
     """
-    Rebuild the unit conversion and ppm axis for a processed spectrum.
+    Rebuild the unit conversion for a processed spectrum.
 
-    The spectral width, observation frequency, and carrier are taken
-    from the original Bruker dataset. The number of points is replaced
-    with the processed spectrum size, for example after zero-filling.
+    Preserve the original spectral calibration while replacing
+    the number of points with the processed spectrum size.
 
     Parameters
     ----------
-    dic : dict
-        Bruker parameter dictionary returned by ng.bruker.read().
-
-    data : np.ndarray
-        Original Bruker data array.
+    original_uc
+        nmrglue unit-conversion object for the original spectrum.
 
     n_points : int
-        Number of points in the processed spectrum.
+        Number of points in the processed spectrum after zero-filling.
 
     Returns
     -------
     uc
-        nmrglue unit-conversion object for the processed spectrum.
+        Unit-conversion object matching the processed spectrum size.
 
     ppm_axis : np.ndarray
-        Ppm axis having exactly n_points elements.
-
-    Raises
-    ------
-    ValueError
-        If n_points is not positive or the generated ppm axis has an
-        unexpected length.
+        Ppm axis containing exactly n_points values.
     """
     n_points = int(n_points)
 
@@ -150,22 +139,24 @@ def rebuild_unit_conversion(
             f"Processed spectrum size must be positive, got {n_points}."
         )
 
-    # Rebuild the universal dictionary from the original acquisition
-    # parameters, then replace only the processed spectral dimension.
-    processed_udic = ng.bruker.guess_udic(dic, data)
-    processed_udic[1]["size"] = n_points
-
-    uc = ng.fileio.bruker.fileiobase.uc_from_udic(
-        processed_udic,
-        dim=1,
+    uc = ng.fileio.fileiobase.unit_conversion(
+        size=n_points,
+        cplx=original_uc._cplx,
+        sw=original_uc._sw,
+        obs=original_uc._obs,
+        car=original_uc._car,
     )
 
-    ppm_axis = np.asarray(uc.ppm_scale(), dtype=float)
+    ppm_axis = np.asarray(
+        uc.ppm_scale(),
+        dtype=float,
+    )
 
     if ppm_axis.size != n_points:
-        raise ValueError(
-            "Failed to rebuild the processed ppm axis: "
-            f"expected {n_points} points, got {ppm_axis.size}."
+        raise RuntimeError(
+            "Failed to rebuild ppm axis: "
+            f"expected {n_points} points, "
+            f"got {ppm_axis.size}."
         )
 
     if not np.all(np.isfinite(ppm_axis)):
@@ -174,7 +165,7 @@ def rebuild_unit_conversion(
         )
 
     return uc, ppm_axis
-
+    
 def _read_bruker_parameters(folder, source_type):
     """Return (sat_trans_hz, work_offset_hz) for the given Bruker source type."""
     if source_type == "pv":

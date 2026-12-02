@@ -413,7 +413,7 @@ def _process_bruker_folder(
                 "yellow"
             ))
 
-    dic, data, uc, ppm_axis, n_exp, bf1 = load_spectra(entry)
+    dic, data, uc, _, n_exp, bf1 = load_spectra(entry)
 
     unphased = prepare_spectra(
         data,
@@ -442,20 +442,20 @@ def _process_bruker_folder(
 
     n_processed = processed_sizes.pop()
 
+    # Rebuild UC and ppm axis AFTER zero-filling, using the actual
+    # processed spectrum size.
+    uc, ppm_axis = rebuild_unit_conversion(
+        uc,
+        n_processed,
+    )
+
+    # Validate the rebuilt axis, not the original one.
     if len(ppm_axis) != n_processed:
         raise RuntimeError(
             "Internal ppm-axis mismatch after zero-filling: "
             f"ppm_axis={len(ppm_axis)}, "
             f"processed_spectrum={n_processed}."
         )
-
-    # Replace the original unit conversion and ppm axis with versions
-    # matching the zero-filled spectra.
-    uc, ppm_axis = rebuild_unit_conversion(
-        dic,
-        data,
-        n_processed,
-    )
 
     phasing_mode = config.get("phasing_mode", "auto")
 
