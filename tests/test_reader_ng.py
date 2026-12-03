@@ -3,17 +3,20 @@ import numpy as np
 import nmrglue as ng
 import pytest
 import matplotlib.pyplot as plt
+import matplotlib
+matplotlib.use("Agg")
+from matplotlib.backend_bases import FigureCanvasBase
 from pathlib import Path
 from scipy.integrate import simpson
 from scipy.interpolate import PchipInterpolator
+import processing
 
 from config import _enforce_pure_group_sources, _resolve_group_source
-
 from constants import (
     N_POINTS_FIT,
     get_default_metabolite_regions
 )
-from data_io import parameter_extract
+from data_io import parameter_extract, rebuild_unit_conversion
 from fitting import (
     spline_fit,
     constrained_lorentzian,
@@ -27,7 +30,9 @@ from processing import (
     replace_zero_delta,
     _set_nmr_axis_orientation,
     _apply_phase_pivot,
-    _auto_phase_to_pivot
+    _auto_phase_to_pivot,
+    prepare_spectra, 
+    ppm_to_index
 )
 
 # ----------------------------------------------------------------------
@@ -715,4 +720,542 @@ class TestAutoPhaseConversion:
             expected,
             rtol=1e-12,
             atol=1e-12
-        )              
+        )       
+
+@pytest.fixture
+def bruker_dic():
+    """Minimal Bruker-like dictionary for unit-conversion tests."""
+    return {
+        "acqus": {
+            "SW_h": 10000.0,
+            "SFO1": 400.0,
+            "O1": 0.0,
+            "TD": 1024,
+        }
+    }
+
+
+@pytest.fixture
+def bruker_data():
+    """Synthetic Bruker-like dataset: experiments x FID points."""
+    n_exp = 3
+    n_points = 1000
+
+    return np.zeros(
+        (n_exp, n_points),
+        dtype=np.complex128,
+    )
+
+@pytest.fixture
+def bruker_conversion_data(monkeypatch):
+    """Synthetic Bruker metadata for unit-conversion tests."""
+
+    n_exp = 3
+    n_original = 1000
+
+    bruker_dic = {}
+
+    bruker_data = np.zeros(
+        (n_exp, n_original),
+        dtype=np.complex128,
+    )
+
+    fake_udic = {
+        "ndim": 2,
+        0: {
+            "size": n_exp,
+            "complex": False,
+            "sw": 1.0,
+            "obs": 1.0,
+            "car": 0.0,
+            "label": "experiment",
+            "encoding": "direct",
+            "time": False,
+            "freq": False,
+        },
+        1: {
+            "size": n_original,
+            "complex": True,
+            "sw": 10000.0,
+            "obs": 400.0,
+            "car": 0.0,
+            "label": "31P",
+            "encoding": "direct",
+            "time": True,
+            "freq": False,
+        },
+    }
+
+    monkeypatch.setattr(
+        ng.bruker,
+        "guess_udic",
+        lambda dic, data: fake_udic,
+    )
+
+    return bruker_dic, bruker_data
+
+class TestProcessedPPMAxis:
+    """Tests for ppm-axis consistency after spectral zero-filling."""
+
+    def test_rebuild_unit_conversion_matches_processed_size(
+        self,
+        bruker_conversion_data,
+    ):
+        bruker_dic, bruker_data = bruker_conversion_data
+
+        n_processed = 2048
+
+        uc, ppm_axis = rebuild_unit_conversion(
+            bruker_dic,
+            bruker_data,
+            n_processed,
+        )
+
+        assert len(ppm_axis) == n_processed
+        assert len(uc.ppm_scale()) == n_processed
+        assert np.all(np.isfinite(ppm_axis))
+
+
+    def test_processed_spectrum_and_ppm_axis_have_same_length(
+        self,
+        monkeypatch,
+        bruker_conversion_data,
+    ):
+        bruker_dic, bruker_data = bruker_conversion_data
+        n_exp = bruker_data.shape[0]
+
+        # Digital-filter removal is not under test here.
+        monkeypatch.setattr(
+            ng.bruker,
+            "remove_digital_filter",
+            lambda dic, data: data,
+        )
+
+        unphased = prepare_spectra(
+            bruker_data,
+            bruker_dic,
+            n_exp,
+        )
+
+        n_processed = len(unphased[0])
+
+        uc, ppm_axis = rebuild_unit_conversion(
+            bruker_dic,
+            bruker_data,
+            n_processed,
+        )
+
+        assert n_processed > 0
+        assert len(ppm_axis) == n_processed
+
+        assert all(
+            len(spectrum) == n_processed
+            for spectrum in unphased.values()
+        )
+
+    def test_ppm_index_is_valid_after_zero_filling(
+        self,
+        monkeypatch,
+    ):
+        n_original = 1000
+        n_processed = 1024
+
+        bruker_dic = {}
+        bruker_data = np.zeros(
+            n_original,
+            dtype=np.complex128,
+        )
+
+        fake_udic = {
+            "ndim": 2,
+            0: {
+                "size": 1,
+                "complex": False,
+                "sw": 1.0,
+                "obs": 1.0,
+                "car": 0.0,
+                "label": "experiment",
+                "encoding": "direct",
+                "time": False,
+                "freq": False,
+            },
+            1: {
+                "size": n_original,
+                "complex": True,
+                "sw": 10000.0,
+                "obs": 400.0,
+                "car": 0.0,
+                "label": "31P",
+                "encoding": "direct",
+                "time": True,
+                "freq": False,
+            },
+        }
+
+        monkeypatch.setattr(
+            ng.bruker,
+            "guess_udic",
+            lambda dic, data: fake_udic,
+        )
+
+        uc, ppm_axis = rebuild_unit_conversion(
+            bruker_dic,
+            bruker_data,
+            n_processed,
+        )
+
+        center_ppm = float(np.mean(ppm_axis))
+
+        idx = ppm_to_index(
+            uc,
+            center_ppm,
+        )
+
+        assert len(ppm_axis) == n_processed
+        assert 0 <= idx < n_processed
+
+        ppm_resolution = abs(
+            ppm_axis[1] - ppm_axis[0]
+        )
+
+        assert np.isclose(
+            ppm_axis[idx],
+            center_ppm,
+            atol=ppm_resolution,
+        )
+
+    def test_zero_filling_changes_size_but_preserves_axis_consistency(
+        self,
+        monkeypatch,
+        bruker_dic,
+        bruker_data,
+    ):
+        """Zero-filling must preserve ppm-axis/spectrum size consistency."""
+
+        # Number of experiments is the first dimension.
+        n_exp = bruker_data.shape[0]
+
+        # Digital-filter removal is outside the scope of this test.
+        monkeypatch.setattr(
+            ng.bruker,
+            "remove_digital_filter",
+            lambda dic, data: data,
+        )
+
+        unphased = prepare_spectra(
+            bruker_data,
+            bruker_dic,
+            n_exp,
+        )
+
+        original_size = bruker_data.shape[-1]
+        processed_size = len(unphased[0])
+
+        # Zero-filled size must be at least the original size.
+        assert processed_size >= original_size
+
+        # Processed size must be a power of two.
+        assert processed_size > 0
+        assert processed_size & (processed_size - 1) == 0
+
+        uc, ppm_axis = rebuild_unit_conversion(
+            bruker_dic,
+            bruker_data,
+            processed_size,
+        )
+
+        assert len(ppm_axis) == processed_size
+
+        assert all(
+            len(spectrum) == len(ppm_axis)
+            for spectrum in unphased.values()
+        )
+
+@pytest.fixture
+def phasing_data(monkeypatch):
+
+    rng = np.random.default_rng(42)
+
+    n_spectra = 3
+    n_points = 128
+
+    unphased = {
+        i: (
+            rng.normal(size=n_points)
+            + 1j * rng.normal(size=n_points)
+        )
+        for i in range(n_spectra)
+    }
+
+    ppm_axis = np.linspace(10.0, -10.0, n_points)
+
+    pivots = {i: 40 for i in range(n_spectra)}
+
+    pivot_ppm = {
+        i: float(ppm_axis[pivots[i]])
+        for i in range(n_spectra)
+    }
+
+    phased = {
+        i: unphased[i][::-1].copy()
+        for i in range(n_spectra)
+    }
+
+    records = [
+        {
+            "mode": "auto",
+            "p0_auto": 0.0,
+            "p1_auto": 0.0,
+            "p0_pivot": 0.0,
+            "p1_display": 0.0,
+            "pivot_idx": pivots[i],
+            "pivot_ppm": pivot_ppm[i],
+        }
+        for i in range(n_spectra)
+    ]
+
+    def fake_phase_setup(unphased_arg, ppm_axis_arg, skip):
+        return (
+            {i: spec.copy() for i, spec in phased.items()},
+            pivots.copy(),
+            pivot_ppm.copy(),
+            [record.copy() for record in records],
+            False,
+        )
+
+    monkeypatch.setattr(
+        processing,
+        "_phase_setup",
+        fake_phase_setup
+    )
+
+    return unphased, ppm_axis
+
+@pytest.fixture
+def gui_controller(monkeypatch):
+
+    sliders = {}
+    buttons = {}
+    actions = []
+
+    OriginalSlider = processing.Slider
+    OriginalButton = processing.Button
+
+    def slider_factory(ax, label, *args, **kwargs):
+
+        slider = OriginalSlider(
+            ax, label, *args, **kwargs
+        )
+
+        sliders[label] = slider
+
+        return slider
+
+    def button_factory(ax, label, *args, **kwargs):
+
+        button = OriginalButton(
+            ax, label, *args, **kwargs
+        )
+
+        original_on_clicked = button.on_clicked
+
+        def register_callback(callback):
+            buttons[label] = callback
+            return original_on_clicked(callback)
+
+        button.on_clicked = register_callback
+
+        return button
+
+    monkeypatch.setattr(
+        processing,
+        "Slider",
+        slider_factory
+    )
+
+    monkeypatch.setattr(
+        processing,
+        "Button",
+        button_factory
+    )
+
+    def fake_event_loop(self, timeout):
+        if not actions:
+            raise AssertionError(
+                "No simulated GUI action available."
+            )
+
+        action = actions.pop(0)
+        action(sliders, buttons)
+
+    monkeypatch.setattr(
+        FigureCanvasBase,
+        "start_event_loop",
+        fake_event_loop
+    )
+
+    return sliders, buttons, actions
+
+class TestPhaseSpectraSlider:
+    """Integration tests for interactive NMR phasing."""
+
+    def test_phase_propagation(
+        self,
+        phasing_data,
+        gui_controller
+    ):
+        """Accepted manual phase must propagate to subsequent spectra."""
+
+        unphased, ppm_axis = phasing_data
+        sliders, buttons, actions = gui_controller
+
+        def correct_first_spectrum(sliders, buttons):
+
+            sliders["p0 (°)"].set_val(30.0)
+            sliders["p1 (°)"].set_val(60.0)
+
+            buttons["Accept"](None)
+
+        def check_second_spectrum(sliders, buttons):
+
+            assert np.isclose(
+                sliders["p0 (°)"].val, 30.0
+            )
+
+            assert np.isclose(
+                sliders["p1 (°)"].val, 60.0
+            )
+
+            buttons["Accept"](None)
+
+        def check_third_spectrum(sliders, buttons):
+
+            assert np.isclose(
+                sliders["p0 (°)"].val, 30.0
+            )
+
+            assert np.isclose(
+                sliders["p1 (°)"].val, 60.0
+            )
+
+            buttons["Accept"](None)
+
+        actions.extend([
+            correct_first_spectrum,
+            check_second_spectrum,
+            check_third_spectrum,
+        ])
+
+        phased, records = processing.phase_spectra_slider(
+            unphased,
+            sat_trans_hz=[-100, 0, 100],
+            source_type="ts",
+            folder_label="test",
+            ppm_axis=ppm_axis,
+        )
+
+        for i in range(3):
+
+            expected = processing._apply_phase_pivot(
+                unphased[i][::-1],
+                30.0,
+                60.0,
+                40
+            )
+
+            np.testing.assert_allclose(
+                phased[i],
+                expected,
+                rtol=1e-12,
+                atol=1e-12
+            )
+
+            assert records[i]["mode"] == "manual"
+
+        def test_apply_to_all(
+            self,
+            phasing_data,
+            gui_controller
+        ):
+            """Apply to all must phase every remaining spectrum."""
+
+            unphased, ppm_axis = phasing_data
+            sliders, buttons, actions = gui_controller
+
+            def apply_to_all(sliders, buttons):
+
+                sliders["p0 (°)"].set_val(45.0)
+                sliders["p1 (°)"].set_val(120.0)
+
+                buttons["Apply to all"](None)
+
+            actions.append(apply_to_all)
+
+            phased, records = processing.phase_spectra_slider(
+                unphased,
+                sat_trans_hz=[-100, 0, 100],
+                source_type="ts",
+                folder_label="test",
+                ppm_axis=ppm_axis,
+            )
+
+            for i in range(3):
+
+                expected = processing._apply_phase_pivot(
+                    unphased[i][::-1],
+                    45.0,
+                    120.0,
+                    40
+                )
+
+                np.testing.assert_allclose(
+                    phased[i],
+                    expected,
+                    rtol=1e-12,
+                    atol=1e-12
+                )
+
+                assert records[i]["mode"] == "manual"
+
+                assert np.isclose(
+                    records[i]["p0"], 45.0
+                )
+
+                assert np.isclose(
+                    records[i]["p1"], 120.0
+                )
+
+        def test_accept_auto_preserves_autophase(
+            self,
+            phasing_data,
+            gui_controller
+        ):
+            """Accepting autophase must not activate manual propagation."""
+
+            unphased, ppm_axis = phasing_data
+            sliders, buttons, actions = gui_controller
+
+            actions.extend([
+                lambda s, b: b["Accept"](None),
+                lambda s, b: b["Accept"](None),
+                lambda s, b: b["Accept"](None),
+            ])
+
+            phased, records = processing.phase_spectra_slider(
+                unphased,
+                sat_trans_hz=[-100, 0, 100],
+                source_type="ts",
+                folder_label="test",
+                ppm_axis=ppm_axis,
+            )
+
+            for i in range(3):
+
+                assert records[i]["mode"] == "auto"
+
+                np.testing.assert_allclose(
+                    phased[i],
+                    unphased[i][::-1],
+                    rtol=1e-12,
+                    atol=1e-12
+                )

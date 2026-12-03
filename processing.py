@@ -22,7 +22,7 @@ from fitting import (
     estimate_constrained_lorentzian,
     estimate_constrained_sigmoid,
 )
-from data_io import _read_bruker_parameters, load_spectra
+from data_io import _read_bruker_parameters, load_spectra, rebuild_unit_conversion
 from plotting import plot_spectra, plot_z_spectrum, group_color
 from utils import ask_user_for_ppm_range
 
@@ -413,11 +413,52 @@ def _process_bruker_folder(
                 "yellow"
             ))
 
-    dic, data, uc, ppm_axis, n_exp, bf1 = load_spectra(entry)
+    dic, data, uc, _, n_exp, bf1 = load_spectra(entry)
 
-    unphased = prepare_spectra(data, dic, n_exp, lb_Hz=lb_Hz)
+    unphased = prepare_spectra(
+        data,
+        dic,
+        n_exp,
+        lb_Hz=lb_Hz
+    )
+
+    if not unphased:
+        raise ValueError(
+            f"No processed spectra were generated for '{entry}'."
+        )
+
+    # All spectra from the same Bruker dataset are expected to have
+    # the same size after digital-filter removal and zero-filling.
+    processed_sizes = {
+        len(spectrum)
+        for spectrum in unphased.values()
+    }
+
+    if len(processed_sizes) != 1:
+        raise ValueError(
+            "Processed spectra have inconsistent lengths: "
+            f"{sorted(processed_sizes)}."
+        )
+
+    n_processed = processed_sizes.pop()
+
+    # Rebuild UC and ppm axis AFTER zero-filling, using the actual
+    # processed spectrum size.
+    uc, ppm_axis = rebuild_unit_conversion(
+        uc,
+        n_processed,
+    )
+
+    # Validate the rebuilt axis, not the original one.
+    if len(ppm_axis) != n_processed:
+        raise RuntimeError(
+            "Internal ppm-axis mismatch after zero-filling: "
+            f"ppm_axis={len(ppm_axis)}, "
+            f"processed_spectrum={n_processed}."
+        )
 
     phasing_mode = config.get("phasing_mode", "auto")
+
     if phasing_mode not in ("auto", "console", "slider"):
         print(colored(f"Warning: unknown phasing_mode '{phasing_mode}'; using 'auto'.", "yellow"))
         phasing_mode = "auto"

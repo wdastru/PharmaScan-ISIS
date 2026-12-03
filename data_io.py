@@ -106,6 +106,66 @@ def load_spectra(folder: Path):
     bf1 = dic["acqus"]["BF1"]
     return dic, data, uc, ppm_axis, n_exp, bf1
 
+def rebuild_unit_conversion(
+    original_uc,
+    n_points: int,
+):
+    """
+    Rebuild the unit conversion for a processed spectrum.
+
+    Preserve the original spectral calibration while replacing
+    the number of points with the processed spectrum size.
+
+    Parameters
+    ----------
+    original_uc
+        nmrglue unit-conversion object for the original spectrum.
+
+    n_points : int
+        Number of points in the processed spectrum after zero-filling.
+
+    Returns
+    -------
+    uc
+        Unit-conversion object matching the processed spectrum size.
+
+    ppm_axis : np.ndarray
+        Ppm axis containing exactly n_points values.
+    """
+    n_points = int(n_points)
+
+    if n_points <= 0:
+        raise ValueError(
+            f"Processed spectrum size must be positive, got {n_points}."
+        )
+
+    uc = ng.fileio.fileiobase.unit_conversion(
+        size=n_points,
+        cplx=original_uc._cplx,
+        sw=original_uc._sw,
+        obs=original_uc._obs,
+        car=original_uc._car,
+    )
+
+    ppm_axis = np.asarray(
+        uc.ppm_scale(),
+        dtype=float,
+    )
+
+    if ppm_axis.size != n_points:
+        raise RuntimeError(
+            "Failed to rebuild ppm axis: "
+            f"expected {n_points} points, "
+            f"got {ppm_axis.size}."
+        )
+
+    if not np.all(np.isfinite(ppm_axis)):
+        raise ValueError(
+            "The rebuilt ppm axis contains non-finite values."
+        )
+
+    return uc, ppm_axis
+    
 def _read_bruker_parameters(folder, source_type):
     """Return (sat_trans_hz, work_offset_hz) for the given Bruker source type."""
     if source_type == "pv":
