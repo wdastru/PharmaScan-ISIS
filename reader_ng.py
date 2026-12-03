@@ -39,14 +39,15 @@ from cache import (
 )
 
 from processing import (
-    normalize_max_vals, process_zspectrum_and_integrals,
-    collect_replicate_differences, _compute_group_stats, 
-    _compute_pvalues, _process_bruker_folder
+    normalize_max_vals, process_zspectrum_and_integrals, 
+    _compute_group_stats, _compute_pvalues, _process_bruker_folder
 )
 
 from utils import (
     ask_yes_no, get_git_hash
 )
+
+from zspectrum import collect_replicate_differences
 
 from theme import apply_theme
 

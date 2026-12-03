@@ -24,14 +24,12 @@ from fitting import (
     constrained_lorentzian,
 )
 from processing import (
-    compute_regions_integrals,
-    build_common_ppm_grid,
-    collect_replicate_differences,
     _compute_group_stats,
     replace_zero_delta,
     prepare_spectra, 
     ppm_to_index
 )
+from zspectrum import compute_regions_integrals, build_common_ppm_grid, collect_replicate_differences
 from phasing import _apply_phase_pivot, _auto_phase_to_pivot, _set_nmr_axis_orientation, _phase_setup
 from spectral_processing import find_maximum
 
