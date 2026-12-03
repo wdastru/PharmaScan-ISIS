@@ -23,7 +23,7 @@ from plotting import ( plot_group_difference, plot_group_breakdown, plot_spectra
     plot_z_spectrum, plot_all_z_spectra, group_color
 )
 from cache import load_cache, save_cache
-from processing import normalize_max_vals, process_zspectrum_and_integrals, _process_bruker_folder
+from pipeline import normalize_max_vals, process_zspectrum_and_integrals, process_bruker_folder
 from utils import ask_yes_no, get_git_hash
 from zspectrum import collect_replicate_differences
 from statistics import _compute_group_stats, _compute_pvalues
@@ -181,7 +181,7 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
 
             group_spectra_to_plot = []
             for entry in entries:
-                key, exp_entry = _process_bruker_folder(
+                key, exp_entry = process_bruker_folder(
                     entry,
                     source_type=source_type,
                     label=label,

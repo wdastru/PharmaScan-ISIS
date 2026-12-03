@@ -22,7 +22,7 @@ from spectral_processing import (
 from zspectrum import process_zspectrum_and_integrals
 from frequency_correction import correct_sat_frequencies
 
-def _process_bruker_folder(
+def process_bruker_folder(
     entry,
     source_type,
     label,

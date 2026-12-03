@@ -20,13 +20,9 @@ from fitting import (
     spline_fit,
     constrained_lorentzian,
 )
-from processing import (
-    prepare_spectra, 
-    ppm_to_index
-)
 from zspectrum import compute_regions_integrals, build_common_ppm_grid, collect_replicate_differences
 from phasing import _apply_phase_pivot, _auto_phase_to_pivot, _set_nmr_axis_orientation
-from spectral_processing import find_maximum
+from spectral_processing import find_maximum, prepare_spectra, ppm_to_index
 from statistics import _compute_group_stats
 from frequency_correction import replace_zero_delta
 
