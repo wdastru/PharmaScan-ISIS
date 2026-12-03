@@ -3,21 +3,22 @@ cache.py
 Caching delle analisi con joblib.
 """
 
-import json
+import copy
 import hashlib
+import json
 import os
 from pathlib import Path
-from typing import Optional, Dict, Any
-import copy
+from typing import Any
 
 from joblib import dump, load
 from termcolor import colored
 
-from constants import CACHE_DIR, CACHE_VERSION
 from config import METABOLITE_REGIONS
+from constants import CACHE_DIR, CACHE_VERSION
 from export import dedup_x
 
-def _cache_path(config_name: str, config: Dict[str, Any]) -> Path:
+
+def _cache_path(config_name: str, config: dict[str, Any]) -> Path:
     # Se il nome è vuoto (nessuna configurazione salvata), usa un hash
     if not config_name:
         key_str = json.dumps(_build_cache_key(config), sort_keys=True)
@@ -27,7 +28,7 @@ def _cache_path(config_name: str, config: Dict[str, Any]) -> Path:
         name = "".join(c for c in config_name if c.isalnum() or c in " _-").rstrip()
     return CACHE_DIR / f"analysis_{name}.joblib"
 
-def _build_cache_key(config: Dict[str, Any]) -> str:
+def _build_cache_key(config: dict[str, Any]) -> str:
     groups = config.get("groups", [])
 
     # Dati delle cartelle/file: percorso e timestamp dell'ultima modifica.
@@ -66,22 +67,67 @@ def _build_cache_key(config: Dict[str, Any]) -> str:
     key_str = json.dumps(key_data, sort_keys=True, default=str)
     return hashlib.sha256(key_str.encode()).hexdigest()
 
-def load_cache(config_name: str, config: Dict[str, Any]) -> Optional[dict]:
+def load_cache(
+    config_name: str,
+    config: dict[str, Any],
+) -> dict[str, Any] | None:
+    """
+    Load cached analysis results if the cache exists and is valid.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        Cached analysis results if available and valid, otherwise None.
+    """
     cache_path = _cache_path(config_name, config)
+
     if not cache_path.exists():
         return None
+
     try:
         payload = load(cache_path)
-        if payload.get("key") == _build_cache_key(config):
-            return payload["analysis_results"]
-        else:
-            print(f"Cache obsoleta per '{config_name}'.")
-            return None
-    except Exception as e:
-        print(colored(f"Errore cache per '{config_name}': {e}", "red", attrs=["bold"]))
+    except (OSError, EOFError, ValueError) as e:
+        print(
+            colored(
+                f"Errore cache per '{config_name}': {e}",
+                "red",
+                attrs=["bold"],
+            )
+        )
         return None
 
-def save_cache(config_name: str, config: Dict[str, Any], analysis_results: dict) -> None:
+    # The cache must contain a dictionary payload.
+    if not isinstance(payload, dict):
+        print(
+            colored(
+                f"Formato cache non valido per '{config_name}'.",
+                "red",
+                attrs=["bold"],
+            )
+        )
+        return None
+
+    # Check whether the cache still matches the current configuration.
+    if payload.get("key") != _build_cache_key(config):
+        print(f"Cache obsoleta per '{config_name}'.")
+        return None
+
+    # Validate the cached analysis-results structure.
+    analysis_results = payload.get("analysis_results")
+
+    if not isinstance(analysis_results, dict):
+        print(
+            colored(
+                f"Risultati cache non validi per '{config_name}'.",
+                "red",
+                attrs=["bold"],
+            )
+        )
+        return None
+
+    return analysis_results
+
+def save_cache(config_name: str, config: dict[str, Any], analysis_results: dict) -> None:
     cache_path = _cache_path(config_name, config)
     # Deduplicate before writing so the cache has the same schema as
     # save_analysis_results (fit_x present, "x"/"x_fit"/"diff_x" removed).
