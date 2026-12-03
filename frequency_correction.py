@@ -4,6 +4,7 @@
 import numpy as np
 from termcolor import colored
 
+
 def replace_zero_delta(sat_trans_hz, delta):
     """
     Replaces the delta value at the position whose sat_trans_hz is
