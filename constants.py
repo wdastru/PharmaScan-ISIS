@@ -10,7 +10,7 @@ from pathlib import Path
 # Analysis / fitting defaults
 # ----------------------------------------------------------------------
 N_POINTS_FIT: int = 200
-CACHE_VERSION: int = 12
+CACHE_VERSION: int = 13
 
 # ----------------------------------------------------------------------
 # Default metabolite regions (immutable template)
