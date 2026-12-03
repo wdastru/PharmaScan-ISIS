@@ -2,24 +2,25 @@
 plotting.py
 Tutte le funzioni di visualizzazione grafica.
 """
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.widgets import CheckButtons, Button
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-from typing import List, Optional, Dict, Any
+from matplotlib.widgets import Button, CheckButtons
 from termcolor import colored
 
-from constants import get_default_visibility
 from config import METABOLITE_REGIONS
+from constants import get_default_visibility
 from theme import (
     BIO_PALETTE,
-    REFERENCE_COLOR,
     ELEMENT_COLORS,
-    style_checkbuttons,
+    REFERENCE_COLOR,
     style_button,
+    style_checkbuttons,
 )
+
 
 def group_color(label, all_groups):
     """
@@ -75,9 +76,9 @@ def plot_z_spectrum(
     diff_x=None, 
     diff_y=None, 
     diff_label="Difference (Envelope - Spline)",
-    visibility: Optional[Dict[str, bool]] = None,
-    window_title: Optional[str] = None,
-    color: Optional[str] = None,
+    visibility: dict[str, bool] | None = None,
+    window_title: str | None = None,
+    color: str | None = None,
 ) -> Figure:
     # Se non fornito, usa i default globali
     if visibility is None:
@@ -335,12 +336,10 @@ def plot_groups_comparison(group_stats, p_values, groups,
                     # TODO: improve visibility of p values
                     #txt = f"p={p:.3f}"
                     pass
-                ref_idx = next(k for k, g in enumerate(groups) if g["label"] == ref_label)
                 y_ref = (group_stats[ref_label]["integrals_mean"][reg]
                          + group_stats[ref_label]["integrals_std"][reg])
                 y_this = (group_stats[grp["label"]]["integrals_mean"][reg]
                           + group_stats[grp["label"]]["integrals_std"][reg])                
-                y_max = max(y_ref, y_this) * 1.05
                 # Place the asterisk slightly above the highest bar in this cluster
                 y_offset = global_y_max * 0.03
                 y_pos = max(y_ref, y_this) + y_offset
@@ -396,14 +395,13 @@ def plot_group_breakdown(group_label, group_stats, per_folder_integrals,
     gap_between_bars = 0.02
     extra_gap_before_avg = 0.05
     total_bars = n_folders + 1
-    total_gaps = n_folders
     bar_width = (available_width - n_folders * gap_between_bars - extra_gap_before_avg) / total_bars
     if bar_width < 0.05:
         gap_between_bars = 0.01
         extra_gap_before_avg = 0.02
         bar_width = (available_width - n_folders * gap_between_bars - extra_gap_before_avg) / total_bars
-        if bar_width < 0.03:
-            bar_width = 0.03
+        bar_width = max(bar_width, 0.03)
+
     avg_bar_width = bar_width  # mantieni stessa larghezza per allineamento esatto
 
     total_width = (n_folders * bar_width +
@@ -452,10 +450,10 @@ def plot_group_breakdown(group_label, group_stats, per_folder_integrals,
 
 def plot_group_difference(
     group_label: str,
-    group_data: Dict[str, Any],
-    visibility: Optional[Dict[str, bool]] = None,
-    window_title: Optional[str] = None,
-    color: Optional[str] = None,
+    group_data: dict[str, Any],
+    visibility: dict[str, bool] | None = None,
+    window_title: str | None = None,
+    color: str | None = None,
 ) -> Figure:
     if visibility is None:
         visibility = get_default_visibility()
@@ -608,7 +606,7 @@ def plot_all_z_spectra(
             markers = ['o', 's', '^', 'D', 'v', '<', '>', 'p', '*', 'h']
             marker_style = markers[groups.index(grp) % len(markers)]
             
-            eb = ax.errorbar(
+            ax.errorbar(
                 np.asarray(x_pts), np.asarray(y_pts),
                 yerr=np.asarray(y_err) if y_err is not None else None,
                 fmt=marker_style, color=color, markersize=7, alpha=0.7,
