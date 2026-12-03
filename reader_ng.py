@@ -13,41 +13,20 @@ import copy
 import nmrglue as ng
 import numpy as np
 import matplotlib.pyplot as plt
-from typing import Dict, Any, Tuple
+from typing import Dict, Any
 from termcolor import colored
 
-from constants import (
-    CACHE_DIR, get_default_visibility, BRUKER_SOURCE_TYPES
+from constants import CACHE_DIR, get_default_visibility, BRUKER_SOURCE_TYPES
+from export import save_analysis_results
+from config import METABOLITE_REGIONS, _resolve_group_source, select_or_create_config, ensure_complete_config
+from plotting import ( plot_group_difference, plot_group_breakdown, plot_spectra, plot_groups_comparison, 
+    plot_z_spectrum, plot_all_z_spectra, group_color
 )
-
-from export import ( 
-    save_analysis_results, SafeEncoder
-)
-
-from config import (
-    METABOLITE_REGIONS, _resolve_group_source, select_or_create_config,
-    ensure_complete_config,
-)
-
-from plotting import (
-    plot_group_difference, plot_group_breakdown, plot_spectra,
-        plot_groups_comparison, plot_z_spectrum, plot_all_z_spectra, group_color
-)
-
-from cache import (
-    load_cache, save_cache
-)
-
-from processing import (
-    normalize_max_vals, process_zspectrum_and_integrals, 
-    _compute_group_stats, _compute_pvalues, _process_bruker_folder
-)
-
-from utils import (
-    ask_yes_no, get_git_hash
-)
-
+from cache import load_cache, save_cache
+from processing import normalize_max_vals, process_zspectrum_and_integrals, _process_bruker_folder
+from utils import ask_yes_no, get_git_hash
 from zspectrum import collect_replicate_differences
+from statistics import _compute_group_stats, _compute_pvalues
 
 from theme import apply_theme
 

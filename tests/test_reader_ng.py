@@ -6,11 +6,8 @@ import matplotlib.pyplot as plt
 import matplotlib
 matplotlib.use("Agg")
 from matplotlib.backend_bases import FigureCanvasBase
-from matplotlib.widgets import Slider, Button
-from pathlib import Path
 from scipy.integrate import simpson
 from scipy.interpolate import PchipInterpolator
-import processing
 import phasing
 
 from config import _enforce_pure_group_sources, _resolve_group_source
@@ -24,7 +21,6 @@ from fitting import (
     constrained_lorentzian,
 )
 from processing import (
-    _compute_group_stats,
     replace_zero_delta,
     prepare_spectra, 
     ppm_to_index
@@ -32,6 +28,7 @@ from processing import (
 from zspectrum import compute_regions_integrals, build_common_ppm_grid, collect_replicate_differences
 from phasing import _apply_phase_pivot, _auto_phase_to_pivot, _set_nmr_axis_orientation, _phase_setup
 from spectral_processing import find_maximum
+from statistics import _compute_group_stats
 
 # ----------------------------------------------------------------------
 # Tests for find_maximum
