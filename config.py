@@ -5,31 +5,21 @@ Uses constants from saturation_analysis.constants.
 """
 
 import json
+import os
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 import numpy as np
 from termcolor import colored
 
-import os
-
 from constants import (
     CONFIG_DIR,
     OUTPUT_DIR,
-    get_default_metabolite_regions
+    get_default_metabolite_regions,
+    get_default_visibility,
 )
-
-from data_io import (
-    select_experiment_folder, select_text_file
-)
-
-from utils import (
-    ask_yes_no, ask_int, ask_float, ask_choice
-)
-
-from constants import (
-    get_default_visibility
-)
+from data_io import select_experiment_folder, select_text_file
+from utils import ask_choice, ask_float, ask_int, ask_yes_no
 
 # ----------------------------------------------------------------------
 # Metabolite regions (editable copy)
@@ -41,7 +31,7 @@ METABOLITE_REGIONS = get_default_metabolite_regions()
 # ----------------------------------------------------------------------
 # Utility: merge default values into a configuration dictionary
 # ----------------------------------------------------------------------
-def merge_config_defaults(defaults: Dict[str, Any], current: Dict[str, Any]) -> Dict[str, Any]:
+def merge_config_defaults(defaults: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     """
     Recursively merge `defaults` into `current`.
     For every key in `defaults` that is missing in `current`, add it.
@@ -63,18 +53,18 @@ def ensure_config_dir() -> None:
     """Crea la cartella delle config se non esiste."""
     CONFIG_DIR.mkdir(exist_ok=True)
 
-def list_configs() -> List[Path]:
+def list_configs() -> list[Path]:
     """Restituisce la lista dei file di configurazione (.json) nella cartella configs."""
     ensure_config_dir()
     return sorted(CONFIG_DIR.glob("*.json"))
 
-def load_config(name: str) -> Dict[str, Any]:
+def load_config(name: str) -> dict[str, Any]:
     """Carica una configurazione per nome (senza estensione)."""
     config_path = CONFIG_DIR / f"{name}.json"
     if not config_path.exists():
         return {}
     try:
-        with open(config_path, "r") as f:
+        with open(config_path) as f:
             config = json.load(f)
 
         # --- Migration from old format ---
@@ -122,7 +112,7 @@ def load_config(name: str) -> Dict[str, Any]:
         )
         return {}
 
-def save_config(name: str, config: Dict[str, Any]) -> None:
+def save_config(name: str, config: dict[str, Any]) -> None:
     ensure_config_dir()
     config_path = CONFIG_DIR / f"{name}.json"
     to_save = config.copy()
@@ -153,7 +143,7 @@ def save_config(name: str, config: Dict[str, Any]) -> None:
 # ----------------------------------------------------------------------
 # Interactive config selector
 # ----------------------------------------------------------------------
-def select_or_create_config() -> Tuple[str, Dict[str, Any]]:
+def select_or_create_config() -> tuple[str, dict[str, Any]]:
     """Mostra config esistenti, permette di scegliere o crearne una nuova."""
     config_files = list_configs()
     print("\n--- Configurazioni disponibili ---")
@@ -186,7 +176,7 @@ def select_or_create_config() -> Tuple[str, Dict[str, Any]]:
         except ValueError:
             print("Inserisci un numero valido.")
 
-def _resolve_group_source(grp: Dict[str, Any]) -> Tuple[str, list]:
+def _resolve_group_source(grp: dict[str, Any]) -> tuple[str, list]:
     """
     Return (source_type, entries) for a group. source_type is one of
     "pv", "ts", "text"; entries is the corresponding list.
@@ -208,7 +198,7 @@ def _resolve_group_source(grp: Dict[str, Any]) -> Tuple[str, list]:
         f"ensure_complete_config should have populated one."
     )
 
-def _enforce_pure_group_sources(groups: List[Dict[str, Any]]) -> bool:
+def _enforce_pure_group_sources(groups: list[dict[str, Any]]) -> bool:
     """
     Ensure each group has at most one populated data source
     (folders / topspin_folders / files). If more than one, keep the
@@ -237,7 +227,7 @@ def _enforce_pure_group_sources(groups: List[Dict[str, Any]]) -> bool:
             modified = True
     return modified
 
-def ensure_complete_config(config_name: str, config_data: Dict[str, Any]) -> Dict[str, Any]:
+def ensure_complete_config(config_name: str, config_data: dict[str, Any]) -> dict[str, Any]:
     modified = False
 
     # ---------- Interactive creation of groups (if none exist) ----------
