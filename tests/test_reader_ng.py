@@ -6,10 +6,12 @@ import matplotlib.pyplot as plt
 import matplotlib
 matplotlib.use("Agg")
 from matplotlib.backend_bases import FigureCanvasBase
+from matplotlib.widgets import Slider, Button
 from pathlib import Path
 from scipy.integrate import simpson
 from scipy.interpolate import PchipInterpolator
 import processing
+import phasing
 
 from config import _enforce_pure_group_sources, _resolve_group_source
 from constants import (
@@ -22,18 +24,16 @@ from fitting import (
     constrained_lorentzian,
 )
 from processing import (
-    find_maximum,
     compute_regions_integrals,
     build_common_ppm_grid,
     collect_replicate_differences,
     _compute_group_stats,
     replace_zero_delta,
-    _set_nmr_axis_orientation,
-    _apply_phase_pivot,
-    _auto_phase_to_pivot,
     prepare_spectra, 
     ppm_to_index
 )
+from phasing import _apply_phase_pivot, _auto_phase_to_pivot, _set_nmr_axis_orientation, _phase_setup
+from spectral_processing import find_maximum
 
 # ----------------------------------------------------------------------
 # Tests for find_maximum
@@ -797,24 +797,25 @@ def bruker_conversion_data(monkeypatch):
 class TestProcessedPPMAxis:
     """Tests for ppm-axis consistency after spectral zero-filling."""
 
-    def test_rebuild_unit_conversion_matches_processed_size(
-        self,
-        bruker_conversion_data,
-    ):
-        bruker_dic, bruker_data = bruker_conversion_data
+    def test_rebuild_unit_conversion_matches_processed_size(self):
+        original_uc = ng.fileio.fileiobase.unit_conversion(
+            size=16000,
+            cplx=True,
+            sw=10000.0,
+            obs=400.0,
+            car=0.0,
+        )
 
-        n_processed = 2048
+        n_processed = 16384
 
         uc, ppm_axis = rebuild_unit_conversion(
-            bruker_dic,
-            bruker_data,
+            original_uc,
             n_processed,
         )
 
         assert len(ppm_axis) == n_processed
         assert len(uc.ppm_scale()) == n_processed
         assert np.all(np.isfinite(ppm_axis))
-
 
     def test_processed_spectrum_and_ppm_axis_have_same_length(
         self,
@@ -837,70 +838,51 @@ class TestProcessedPPMAxis:
             n_exp,
         )
 
+        n_original = bruker_data.shape[-1]
         n_processed = len(unphased[0])
 
+        # Synthetic unit conversion for the original spectrum.
+        original_uc = ng.fileio.fileiobase.unit_conversion(
+            size=n_original,
+            cplx=True,
+            sw=10000.0,
+            obs=400.0,
+            car=0.0,
+        )
+
         uc, ppm_axis = rebuild_unit_conversion(
-            bruker_dic,
-            bruker_data,
+            original_uc,
             n_processed,
         )
 
         assert n_processed > 0
+        assert uc._size == n_processed
         assert len(ppm_axis) == n_processed
+        assert len(uc.ppm_scale()) == n_processed
 
         assert all(
             len(spectrum) == n_processed
             for spectrum in unphased.values()
         )
 
-    def test_ppm_index_is_valid_after_zero_filling(
-        self,
-        monkeypatch,
-    ):
+    def test_ppm_index_is_valid_after_zero_filling(self):
+        """ppm-to-index conversion must remain valid after zero-filling."""
+
         n_original = 1000
         n_processed = 1024
 
-        bruker_dic = {}
-        bruker_data = np.zeros(
-            n_original,
-            dtype=np.complex128,
+        # Unit conversion corresponding to the original spectrum.
+        original_uc = ng.fileio.fileiobase.unit_conversion(
+            size=n_original,
+            cplx=True,
+            sw=10000.0,
+            obs=400.0,
+            car=0.0,
         )
 
-        fake_udic = {
-            "ndim": 2,
-            0: {
-                "size": 1,
-                "complex": False,
-                "sw": 1.0,
-                "obs": 1.0,
-                "car": 0.0,
-                "label": "experiment",
-                "encoding": "direct",
-                "time": False,
-                "freq": False,
-            },
-            1: {
-                "size": n_original,
-                "complex": True,
-                "sw": 10000.0,
-                "obs": 400.0,
-                "car": 0.0,
-                "label": "31P",
-                "encoding": "direct",
-                "time": True,
-                "freq": False,
-            },
-        }
-
-        monkeypatch.setattr(
-            ng.bruker,
-            "guess_udic",
-            lambda dic, data: fake_udic,
-        )
-
+        # Rebuild the conversion for the zero-filled spectrum.
         uc, ppm_axis = rebuild_unit_conversion(
-            bruker_dic,
-            bruker_data,
+            original_uc,
             n_processed,
         )
 
@@ -912,6 +894,7 @@ class TestProcessedPPMAxis:
         )
 
         assert len(ppm_axis) == n_processed
+        assert uc._size == n_processed
         assert 0 <= idx < n_processed
 
         ppm_resolution = abs(
@@ -932,7 +915,6 @@ class TestProcessedPPMAxis:
     ):
         """Zero-filling must preserve ppm-axis/spectrum size consistency."""
 
-        # Number of experiments is the first dimension.
         n_exp = bruker_data.shape[0]
 
         # Digital-filter removal is outside the scope of this test.
@@ -958,12 +940,23 @@ class TestProcessedPPMAxis:
         assert processed_size > 0
         assert processed_size & (processed_size - 1) == 0
 
+        # Build a synthetic unit conversion matching the original
+        # spectral dimension.
+        original_uc = ng.fileio.fileiobase.unit_conversion(
+            size=original_size,
+            cplx=True,
+            sw=10000.0,
+            obs=400.0,
+            car=0.0,
+        )
+
+        # Rebuild it using the zero-filled size.
         uc, ppm_axis = rebuild_unit_conversion(
-            bruker_dic,
-            bruker_data,
+            original_uc,
             processed_size,
         )
 
+        assert uc._size == processed_size
         assert len(ppm_axis) == processed_size
 
         assert all(
@@ -1024,7 +1017,7 @@ def phasing_data(monkeypatch):
         )
 
     monkeypatch.setattr(
-        processing,
+        phasing,
         "_phase_setup",
         fake_phase_setup
     )
@@ -1038,8 +1031,8 @@ def gui_controller(monkeypatch):
     buttons = {}
     actions = []
 
-    OriginalSlider = processing.Slider
-    OriginalButton = processing.Button
+    OriginalSlider = phasing.Slider
+    OriginalButton = phasing.Button
 
     def slider_factory(ax, label, *args, **kwargs):
 
@@ -1068,13 +1061,13 @@ def gui_controller(monkeypatch):
         return button
 
     monkeypatch.setattr(
-        processing,
+        phasing,
         "Slider",
         slider_factory
     )
 
     monkeypatch.setattr(
-        processing,
+        phasing,
         "Button",
         button_factory
     )
@@ -1146,7 +1139,7 @@ class TestPhaseSpectraSlider:
             check_third_spectrum,
         ])
 
-        phased, records = processing.phase_spectra_slider(
+        phased, records = phasing.phase_spectra_slider(
             unphased,
             sat_trans_hz=[-100, 0, 100],
             source_type="ts",
@@ -1156,7 +1149,7 @@ class TestPhaseSpectraSlider:
 
         for i in range(3):
 
-            expected = processing._apply_phase_pivot(
+            expected = phasing._apply_phase_pivot(
                 unphased[i][::-1],
                 30.0,
                 60.0,
@@ -1191,7 +1184,7 @@ class TestPhaseSpectraSlider:
 
             actions.append(apply_to_all)
 
-            phased, records = processing.phase_spectra_slider(
+            phased, records = phasing.phase_spectra_slider(
                 unphased,
                 sat_trans_hz=[-100, 0, 100],
                 source_type="ts",
@@ -1201,7 +1194,7 @@ class TestPhaseSpectraSlider:
 
             for i in range(3):
 
-                expected = processing._apply_phase_pivot(
+                expected = phasing._apply_phase_pivot(
                     unphased[i][::-1],
                     45.0,
                     120.0,
@@ -1241,7 +1234,7 @@ class TestPhaseSpectraSlider:
                 lambda s, b: b["Accept"](None),
             ])
 
-            phased, records = processing.phase_spectra_slider(
+            phased, records = phasing.phase_spectra_slider(
                 unphased,
                 sat_trans_hz=[-100, 0, 100],
                 source_type="ts",
