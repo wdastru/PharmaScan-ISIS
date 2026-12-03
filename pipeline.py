@@ -3,24 +3,25 @@ processing.py
 Elaborazione dei dati: ricerca massimi, correzione frequenze,
 integrali, pipeline z-spectrum, statistiche di gruppo.
 """
-import numpy as np
 import matplotlib.pyplot as plt
+import numpy as np
 from termcolor import colored
 
-from constants import get_default_visibility
 from config import save_config
+from constants import get_default_visibility
 from data_io import _read_bruker_parameters, load_spectra, rebuild_unit_conversion
-from plotting import plot_spectra, plot_z_spectrum, group_color
-from utils import ask_user_for_ppm_range
-from phasing import phase_spectra_auto, phase_spectra_interactive
-from spectral_processing import (
-    prepare_spectra, 
-    ppm_to_index, 
-    find_max_vals, 
-    normalize_max_vals
-)
-from zspectrum import process_zspectrum_and_integrals
 from frequency_correction import correct_sat_frequencies
+from phasing import phase_spectra_auto, phase_spectra_interactive
+from plotting import group_color, plot_spectra, plot_z_spectrum
+from spectral_processing import (
+    find_max_vals,
+    normalize_max_vals,
+    ppm_to_index,
+    prepare_spectra,
+)
+from utils import ask_user_for_ppm_range
+from zspectrum import process_zspectrum_and_integrals
+
 
 def process_bruker_folder(
     entry,
