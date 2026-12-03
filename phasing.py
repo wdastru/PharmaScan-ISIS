@@ -208,23 +208,6 @@ def _phase_setup(unphased, ppm_axis, skip):
     return phased, pivots, pivot_ppm, records, early
 
 # Interactive phasing
-def show_phase(data: np.ndarray, p0: float, p1: float) -> None:
-    """
-    Display a plot of the real part of the spectrum after phase correction.
-
-    Parameters
-    ----------
-    data : np.ndarray
-        Complex spectrum.
-    p0 : float
-        Zero-order phase (degrees).
-    p1 : float
-        First-order phase (degrees).
-    """
-    phased = apply_phase(data, p0, p1)
-    plt.plot(np.real(phased))
-    plt.show()
-
 def _set_nmr_axis_orientation(ax, ppm_axis):
     """Ensure the ppm axis follows the NMR convention."""
     if ppm_axis is not None:
