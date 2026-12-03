@@ -1,10 +1,12 @@
 import copy
 import json
-import numpy as np
 from pathlib import Path
 
+import numpy as np
 from termcolor import colored
-from constants import OUTPUT_DIR, CACHE_VERSION
+
+from constants import CACHE_VERSION, OUTPUT_DIR
+
 
 # ----------------------------------------------------------------------
 # Serialization helpers
@@ -24,11 +26,8 @@ class SafeEncoder(json.JSONEncoder):
         # For any other object with a __dict__, try that
         if hasattr(obj, '__dict__'):
             return obj.__dict__
-        # Last resort
-        try:
-            return str(obj)
-        except Exception:
-            return f"<{type(obj).__name__}>"
+        # Fallback for non-JSON-serializable Bruker objects
+        return str(obj)
                 
 def _safe_get_attr(obj, attr, default=None):
     """Return attribute value. If it's a callable (method), call it first."""
