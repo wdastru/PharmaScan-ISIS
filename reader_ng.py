@@ -23,7 +23,7 @@ from plotting import ( plot_group_difference, plot_group_breakdown, plot_spectra
     plot_z_spectrum, plot_all_z_spectra, group_color
 )
 from cache import load_cache, save_cache
-from pipeline import normalize_max_vals, process_zspectrum_and_integrals, process_bruker_folder
+from pipeline import process_bruker_folder, process_text_file
 from utils import ask_yes_no, get_git_hash
 from zspectrum import collect_replicate_differences
 from statistics import _compute_group_stats, _compute_pvalues
@@ -208,78 +208,40 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
                 )
 
         else:   # source_type == "text": txt data files (sat_trans_hz vs max_vals)
+            bf1_values = grp.get("BF1", [])
+
             for file_idx, entry in enumerate(entries):
-                base_name = entry.stem
-                key = base_name
-                counter = 1
-                while key in experiments:
-                    key = f"{base_name}_{counter}"
-                    counter += 1
 
                 try:
-                    data = np.loadtxt(entry, comments="#")
-                    if data.ndim != 2 or data.shape[1] < 2:
-                        raise ValueError("File must contain at least two columns.")
-                    sat_trans_hz = data[:, 0].tolist()
-                    max_vals     = data[:, 1].tolist()
-                    max_vals = normalize_max_vals(
-                        max_vals, max(max_vals), min(max_vals)
-                    )
+                    bf1 = bf1_values[file_idx]
 
-                    try:
-                        bf1_file = config["groups"][grp_idx]["BF1"][file_idx]
-                    except (KeyError, TypeError, IndexError) as e:
-                        print(colored(
-                            f"Missing/invalid BF1 for {entry}: {e}",
-                            "red", attrs=["bold"],
-                        ))
-                        continue
-
-                    # NOTA: Si assume che i dati nei file di testo siano 
-                    # già stati corretti (zero-delta, allineamento) dall'utente 
-                    # prima dell'importazione. È sufficiente convertire 
-                    # le frequenze in ppm dividendo per BF1.
-                    zero_corrected_ppm = [st / bf1_file for st in sat_trans_hz]
-                    
-                except Exception as e:
+                except (TypeError, IndexError):
                     print(colored(
-                        f"Error reading file {entry}: {e}",
-                        "red", attrs=["bold"],
+                        f"Missing/invalid BF1 for {entry}",
+                        "red",
+                        attrs=["bold"],
                     ))
                     continue
 
-                combined = list(zip(zero_corrected_ppm, max_vals, sat_trans_hz))
-                combined.sort()
-                zero_corrected_ppm[:], max_vals[:], sat_trans_hz[:] = zip(*combined)
+                try:
+                    key, exp_entry = process_text_file(
+                        entry=entry,
+                        bf1=bf1,
+                        label=label,
+                        groups=groups,
+                        config=config,
+                        existing_keys=experiments.keys(),
+                    )
 
-                res = process_zspectrum_and_integrals(max_vals, zero_corrected_ppm)
+                except Exception as e:
+                    print(colored(
+                        f"Error processing file {entry}: {e}",
+                        "red",
+                        attrs=["bold"],
+                    ))
+                    continue
 
-                experiments[key] = {
-                    "source_type":  "text",
-                    "sat_trans_hz": sat_trans_hz,
-                    "bf1":          bf1_file,
-                    "max_vals":     max_vals,
-                }
-                experiments[key].update(res)
-
-                plot_z_spectrum(
-                    x=res["spline_fit_results"]["x"],
-                    y=res["spline_fit_results"]["y"],
-                    x_fit=res["spline_fit_results"]["x_fit"],
-                    y_fit=res["spline_fit_results"]["y_fit"],
-                    title=f"{label}: {key}",
-                    invert_x=True,
-                    add_lorentz=True,
-                    lorentzian_envelope_results=res["lorentzian_envelope_results"],
-                    add_sigmoid=True,
-                    sigmoidal_envelope_results=res["sigmoidal_envelope_results"],
-                    diff_x=res["diff_x"],
-                    diff_y=res["diff_y"],
-                    diff_label="Lorentzian envelope - Spline fit",
-                    visibility=config.get("plot_visibility", get_default_visibility()),
-                    color=group_color(label=label, all_groups=groups),
-                    window_title=f"{label}: spline fit for file {key}"
-                )
+                experiments[key] = exp_entry
 
         # ---------- Summary del gruppo ----------
         if experiments:
