@@ -4,16 +4,15 @@ Funzioni per l'input/output: selezione cartelle/file, estrazione parametri,
 caricamento spettri Bruker/TopSpin, elaborazione FID e correzione di fase.
 """
 
-import nmrglue as ng
-import numpy as np
-from pathlib import Path
-import matplotlib.pyplot as plt
 import re
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog
-from typing import List, Optional, Tuple, Any
 
+import nmrglue as ng
+import numpy as np
 from termcolor import colored
+
 
 def select_experiment_folder(title="Select a folder") -> Path:
     root = tk.Tk()
@@ -31,7 +30,7 @@ def select_text_file(title="Select a text data file (x/y columns)") -> Path:
         raise ValueError("No file selected.")
     return Path(file_path)
 
-def parameter_extract(file_path: Path, PARAMETER: str = None) -> List[float]:
+def parameter_extract(file_path: Path, PARAMETER: str | None = None) -> list[float]:
 
     def _read_fq2list(filename):
         with open(filename, encoding="utf-8") as f:
@@ -82,7 +81,7 @@ def parameter_extract(file_path: Path, PARAMETER: str = None) -> List[float]:
     else:
         return _read_fq2list(file_path)
         
-def extract_parameters(folder: Path, filename: str) -> Tuple[List[float], List[float]]:
+def extract_parameters(folder: Path, filename: str) -> tuple[list[float], list[float]]:
     file = folder / filename
     if filename == "method":
         sat_hz = parameter_extract(file, "PVM_SatTransFL")
