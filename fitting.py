@@ -3,49 +3,106 @@ fitting.py
 Funzioni di fitting: spline, lorentziana vincolata, sigmoide vincolata.
 """
 
+from typing import Any
+
 import numpy as np
 from scipy.interpolate import PchipInterpolator
-from scipy.optimize import minimize_scalar, minimize
-from typing import Dict, Any
+from scipy.optimize import minimize, minimize_scalar
 from termcolor import colored
 
 from constants import N_POINTS_FIT
 
-def spline_fit(x, y, x_fit=None, n_points=N_POINTS_FIT) -> Dict[str, Any]:
+
+def spline_fit(
+    x,
+    y,
+    x_fit=None,
+    n_points=N_POINTS_FIT,
+) -> dict[str, Any]:
     """
+    Fit the data using a shape-preserving PCHIP interpolator.
+
     Parameters
     ----------
     x, y : array-like
         Data points.
     x_fit : array-like, optional
-        Pre‑computed x values for the fitted curve. If None, generate with np.linspace.
+        Pre-computed x values for the fitted curve.
+        If None, generate with np.linspace.
     n_points : int
-        Only used if x_fit is None.
+        Number of fitted points when x_fit is None.
+
+    Returns
+    -------
+    dict[str, Any]
+        Input data, fitted coordinates, label, and fit status.
     """
-    x = np.asarray(x)
-    y = np.asarray(y)
-    
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+
     fit_successful = False
     y_fit = None
     fit_label = ""
-    try:
-        spline = PchipInterpolator(x, y)
+
+    # Validate inputs before calling PchipInterpolator.
+    if x.ndim != 1 or y.ndim != 1:
+        print("Spline fit failed: x and y must be 1D arrays.")
+
+    elif x.size != y.size:
+        print(
+            "Spline fit failed: x and y must have the same length."
+        )
+
+    elif x.size < 2:
+        print(
+            "Spline fit failed: at least two data points are required."
+        )
+
+    elif not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)):
+        print(
+            "Spline fit failed: x and y must contain only finite values."
+        )
+
+    elif not np.all(np.diff(x) > 0):
+        print(
+            "Spline fit failed: x must be strictly increasing."
+        )
+
+    else:
         if x_fit is None:
-            x_fit = np.linspace(x.min(), x.max(), n_points)
-        y_fit = spline(x_fit)
-        fit_successful = True
-        fit_label = "Spline Fit"
-    except Exception as e:
-        print(f"Spline fit failed: {e}")
-    
+            x_fit = np.linspace(
+                x[0],
+                x[-1],
+                n_points,
+            )
+        else:
+            x_fit = np.asarray(x_fit, dtype=float)
+
+        if x_fit.ndim != 1:
+            print(
+                "Spline fit failed: x_fit must be a 1D array."
+            )
+
+        elif not np.all(np.isfinite(x_fit)):
+            print(
+                "Spline fit failed: x_fit contains non-finite values."
+            )
+
+        else:
+            spline = PchipInterpolator(x, y)
+            y_fit = spline(x_fit)
+
+            fit_successful = True
+            fit_label = "Spline Fit"
+
     return {
-            'x': x, 
-            'y': y,
-            'x_fit': x_fit, 
-            'y_fit': y_fit,
-            'fit_label': fit_label, 
-            'fit_successful': fit_successful
-        }    
+        "x": x,
+        "y": y,
+        "x_fit": x_fit,
+        "y_fit": y_fit,
+        "fit_label": fit_label,
+        "fit_successful": fit_successful,
+    }
 
 def constrained_lorentzian(x, A, gamma, y_min):
     if gamma == 0.0:
@@ -67,7 +124,6 @@ def estimate_constrained_lorentzian(x_data, y_data):
             if bound_sq <= 0:
                 return np.inf
             gamma_max = min(gamma_max, np.sqrt(bound_sq))
-            pass
         
         if gamma_max <= 0.0:
             return np.inf
