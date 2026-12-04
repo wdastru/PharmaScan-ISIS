@@ -4,11 +4,13 @@ Statistical analysis of experimental groups.
 Functions for computing group-level summary statistics and
 statistical comparisons between reference and sample groups.
 """
+from typing import Any
+
 import numpy as np
-from typing import Dict, Any, Optional
 from scipy import stats
 
-def _compute_group_stats(experiments: Dict[str, Any]) -> Dict[str, Any]:
+
+def _compute_group_stats(experiments: dict[str, Any]) -> dict[str, Any]:
     """Statistiche (mean/std) degli integrali su tutti gli esperimenti di un gruppo."""
     integrals_list = [
         exp["integrals"]
@@ -34,10 +36,10 @@ def _compute_group_stats(experiments: Dict[str, Any]) -> Dict[str, Any]:
     return {"integrals_mean": mean_dict, "integrals_std": std_dict}
 
 def _compute_pvalues(
-    ref_experiments: Dict[str, Any],
-    sample_experiments: Dict[str, Any],
+    ref_experiments: dict[str, Any],
+    sample_experiments: dict[str, Any],
     test: str = 't-test',
-) -> Dict[str, Optional[float]]:
+) -> dict[str, float | None]:
     ref_integrals = [
         exp["integrals"] for exp in ref_experiments.values() if exp.get("integrals")
     ]
