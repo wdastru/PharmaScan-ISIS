@@ -17,7 +17,9 @@ from config import _enforce_pure_group_sources, _resolve_group_source
 from constants import N_POINTS_FIT, get_default_metabolite_regions
 from data_io import parameter_extract, rebuild_unit_conversion
 from fitting import (
+    _gamma_upper_bound,
     constrained_lorentzian,
+    estimate_constrained_lorentzian,
     spline_fit,
 )
 from frequency_correction import replace_zero_delta
@@ -1247,3 +1249,155 @@ class TestPhaseSpectraSlider:
                     rtol=1e-12,
                     atol=1e-12
                 )
+
+# ----------------------------------------------------------------------
+# Tests for _gamma_upper_bound
+# ----------------------------------------------------------------------
+class TestGammaUpperBound:
+    """Pure-function tests for the constrained-Lorentzian gamma bound."""
+
+    @staticmethod
+    def _bound_from_point(A, xi, yi, y_min):
+        """Analytic bound implied by a single data point (yi > y_min, xi != 0)."""
+        return np.sqrt((A - yi) * xi**2 / (yi - y_min))
+
+    def test_returns_inf_when_no_valid_points(self):
+        """All points are filtered out (xi == 0 or yi <= y_min) -> no bound."""
+        x = np.array([0.0, 1.0, 2.0, 3.0])
+        y = np.array([5.0, 0.0, -1.0, -2.0])
+        assert _gamma_upper_bound(A=10.0, x=x, y=y, y_min=0.0) == np.inf
+
+    def test_returns_inf_on_empty_arrays(self):
+        assert _gamma_upper_bound(
+            A=1.0,
+            x=np.array([]),
+            y=np.array([]),
+            y_min=0.0,
+        ) == np.inf
+
+    def test_returns_zero_when_bound_sq_is_non_positive(self):
+        """If A <= yi for any point, bound_sq <= 0 -> 0.0 returned."""
+        x = np.array([1.0])
+        y = np.array([2.0])
+        # A=1 <= y=2, y_min=0 -> (1-2)*1/(2-0) = -0.5 -> 0.0
+        assert _gamma_upper_bound(A=1.0, x=x, y=y, y_min=0.0) == 0.0
+
+    def test_single_valid_point(self):
+        """Bound equals the analytic value for one point."""
+        x = np.array([1.0])
+        y = np.array([5.0])
+        A, y_min = 10.0, 0.0
+        expected = self._bound_from_point(A, 1.0, 5.0, y_min)  # sqrt(1) = 1.0
+        assert _gamma_upper_bound(A, x, y, y_min) == pytest.approx(expected)
+
+    def test_returns_minimum_across_points(self):
+        """With multiple points, the bound is the tightest (minimum)."""
+        A, y_min = 10.0, 0.0
+        x = np.array([1.0, 2.0])
+        y = np.array([5.0, 8.0])
+        b1 = self._bound_from_point(A, 1.0, 5.0, y_min)  # sqrt(1) = 1.0
+        b2 = self._bound_from_point(A, 2.0, 8.0, y_min)  # sqrt(1) = 1.0
+        assert _gamma_upper_bound(A, x, y, y_min) == pytest.approx(min(b1, b2))
+
+    def test_zero_and_sub_y_min_points_are_skipped(self):
+        """Points with xi == 0, yi == 0, or yi <= y_min must not constrain."""
+        A, y_min = 10.0, 0.0
+        # Valid point (1, 5) -> bound = 1.0
+        # xi=0 -> skipped
+        # yi=0 -> skipped (also yi <= y_min)
+        # yi=-2 -> skipped
+        x = np.array([1.0, 0.0, 2.0, 3.0])
+        y = np.array([5.0, 3.0, 0.0, -2.0])
+        assert _gamma_upper_bound(A, x, y, y_min) == pytest.approx(1.0)
+
+
+# ----------------------------------------------------------------------
+# Tests for estimate_constrained_lorentzian
+# ----------------------------------------------------------------------
+class TestEstimateConstrainedLorentzian:
+    """End-to-end tests for the constrained Lorentzian fit."""
+
+    @staticmethod
+    def _make_lorentzian_data(A, gamma, y_min, x):
+        y = A - (A - y_min) * gamma**2 / (gamma**2 + x**2)
+        return np.asarray(x, dtype=float), y
+
+    def test_recovers_known_parameters(self):
+        """Clean synthetic data: recover A and gamma within tolerance."""
+        A_true, gamma_true, y_min_true = 10.0, 1.0, 0.0
+        x = np.linspace(-5.0, 5.0, 51)
+        _, y = self._make_lorentzian_data(A_true, gamma_true, y_min_true, x)
+
+        A_opt, gamma_opt = estimate_constrained_lorentzian(x, y)
+
+        assert A_opt == pytest.approx(A_true, rel=0.05)
+        assert gamma_opt == pytest.approx(gamma_true, rel=0.05)
+
+        # The fitted curve must reproduce the data well.
+        y_pred = constrained_lorentzian(x, A_opt, gamma_opt, np.min(y))
+        assert np.allclose(y_pred, y, atol=0.05)
+
+    def test_recovers_parameters_with_nonzero_y_min(self):
+        """y_min != 0: the baseline must not break the recovery."""
+        A_true, gamma_true, y_min_true = 5.0, 0.5, 1.0
+        x = np.linspace(-4.0, 4.0, 41)
+        _, y = self._make_lorentzian_data(A_true, gamma_true, y_min_true, x)
+
+        A_opt, gamma_opt = estimate_constrained_lorentzian(x, y)
+
+        assert A_opt == pytest.approx(A_true, rel=0.05)
+        assert gamma_opt == pytest.approx(gamma_true, rel=0.05)
+
+    def test_degenerate_constant_y_returns_early(self):
+        """y_max == y_min -> (y_max, 0.0) without entering the optimiser."""
+        x = np.linspace(-1.0, 1.0, 11)
+        y = np.full_like(x, 3.0)
+
+        A_opt, gamma_opt = estimate_constrained_lorentzian(x, y)
+
+        assert A_opt == 3.0
+        assert gamma_opt == 0.0
+
+    def test_does_not_raise_on_unsorted_x(self):
+        """
+        Regression guard: the function must not depend on x being sorted
+        (the Lorentzian model is evaluated pointwise, not integrated).
+
+        If the assignments of x/y/y_min/y_max are moved below the nested
+        `def`s, this test fails with NameError (the old late-binding bug).
+        """
+        A_true, gamma_true, y_min_true = 8.0, 0.7, 0.0
+        x = np.linspace(-3.0, 3.0, 31)
+        rng = np.random.default_rng(seed=0)
+        rng.shuffle(x)
+        _, y = self._make_lorentzian_data(A_true, gamma_true, y_min_true, x)
+
+        A_opt, gamma_opt = estimate_constrained_lorentzian(x, y)
+
+        assert np.isfinite(A_opt)
+        assert np.isfinite(gamma_opt)
+        assert A_opt >= np.max(y)  # hard constraint in the code
+
+    def test_zero_gamma_branch_via_monkeypatch(self, monkeypatch):
+        """
+        Force the `gamma_max <= 0` branch after best_A by monkeypatching
+        _gamma_upper_bound. The function must return (best_A, 0.0) instead
+        of calling minimize_scalar with an empty/inverted interval.
+        """
+        import fitting
+
+        calls = {"n": 0}
+
+        def fake_bound(A, x, y, y_min):
+            calls["n"] += 1
+            return 0.0
+
+        monkeypatch.setattr(fitting, "_gamma_upper_bound", fake_bound)
+
+        x = np.linspace(-1.0, 1.0, 11)
+        y = 1.0 / (1.0 + x**2)
+        A_opt, gamma_opt = estimate_constrained_lorentzian(x, y)
+
+        assert gamma_opt == 0.0
+        assert np.isfinite(A_opt)
+        assert calls["n"] >= 1     
