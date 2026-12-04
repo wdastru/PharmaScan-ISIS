@@ -19,7 +19,9 @@ from data_io import parameter_extract, rebuild_unit_conversion
 from fitting import (
     _gamma_upper_bound,
     constrained_lorentzian,
+    constrained_sigmoid,
     estimate_constrained_lorentzian,
+    estimate_constrained_sigmoid,
     spline_fit,
 )
 from frequency_correction import replace_zero_delta
@@ -617,9 +619,79 @@ class TestReplaceZeroDelta:
         assert "Warning" in out
         assert "no saturation frequency near 0 Hz" in out
 
+    def test_symmetric_case_centers_zero_point(self):
+        """
+        Classic symmetric saturation offsets: the delta at the
+        on-resonance point becomes the mean of its two nearest
+        neighbours, then every delta is shifted so that point is 0.
+        """
+        sat = [-2.0, -1.0, 0.0, 1.0, 2.0]
+        delta = [10.0, 20.0, 30.0, 40.0, 50.0]
+
+        result = replace_zero_delta(sat, delta)
+
+        # mean of delta at idx 1 (val=-1) and idx 3 (val=+1) = (20+40)/2 = 30
+        # shift everything by -30
+        assert result == pytest.approx([-20.0, -10.0, 0.0, 10.0, 20.0])
+
+    def test_symmetric_case_zero_point_is_exactly_zero(self):
+        """The on-resonance delta must end up exactly 0 after the shift."""
+        sat = [-1.0, 0.0, 1.0]
+        delta = [5.0, 99.0, 7.0]
+
+        result = replace_zero_delta(sat, delta)
+
+        assert result[1] == pytest.approx(0.0)
+
+    def test_only_positive_raises(self):
+        """No negative saturation frequency -> explicit ValueError."""
+        sat = [0.0, 1.0, 2.0, 3.0]
+        delta = [0.1, 0.2, 0.3, 0.4]
+
+        with pytest.raises(ValueError, match="negative_idx=None"):
+            replace_zero_delta(sat, delta)
+
+    def test_only_negative_raises(self):
+        """No positive saturation frequency -> explicit ValueError."""
+        sat = [-3.0, -2.0, -1.0, 0.0]
+        delta = [0.1, 0.2, 0.3, 0.4]
+
+        with pytest.raises(ValueError, match="positive_idx=None"):
+            replace_zero_delta(sat, delta)
+
+    def test_single_point_raises(self):
+        """A single on-resonance point has no neighbours at all."""
+        with pytest.raises(ValueError):
+            replace_zero_delta([0.0], [0.1])
+
     def test_length_mismatch_raises(self):
         with pytest.raises(ValueError, match="same length"):
-            replace_zero_delta([1.0, 2.0], [1.0])        
+            replace_zero_delta([-1.0, 0.0, 1.0], [0.1, 0.2])
+
+    def test_near_zero_is_used_as_zero_point(self):
+        """
+        A value very close to 0 (but not exactly 0) must still be picked
+        as the on-resonance reference, and the correction must complete.
+        """
+        sat = [1e-15, -1.0, 1.0]
+        delta = [100.0, 10.0, 20.0]
+
+        result = replace_zero_delta(sat, delta)
+
+        # zero_idx = 0 (closest to 0). mean = (10 + 20)/2 = 15.
+        # shift by -15: [85.0, -5.0, 5.0] but the zero point is idx 0.
+        assert result[0] == pytest.approx(0.0)
+        assert result == pytest.approx([0.0, -5.0, 5.0])
+
+    def test_original_lists_are_not_mutated(self):
+        """replace_zero_delta must not modify the input lists in place."""
+        sat = [-1.0, 0.0, 1.0]
+        delta = [1.0, 2.0, 3.0]
+        delta_copy = list(delta)
+
+        replace_zero_delta(sat, delta)
+
+        assert delta == delta_copy
 
 class TestNMRAxisOrientation:
     """Tests for correct NMR ppm axis orientation."""
@@ -1401,3 +1473,91 @@ class TestEstimateConstrainedLorentzian:
         assert gamma_opt == 0.0
         assert np.isfinite(A_opt)
         assert calls["n"] >= 1     
+
+# ----------------------------------------------------------------------
+# Tests for estimate_constrained_sigmoid
+# ----------------------------------------------------------------------
+class TestEstimateConstrainedSigmoid:
+    """End-to-end tests for the constrained sigmoid fit."""
+
+    def test_recovers_known_curve(self):
+        """Clean synthetic data: the fitted curve reproduces the input."""
+        L_true, R_true, tau_true, x0 = 2.0, 0.5, 1.0, 0.0
+        x = np.linspace(-6.0, 6.0, 61)
+        y = constrained_sigmoid(x, L_true, R_true, tau_true, x0=x0)
+
+        L_opt, R_opt, tau_opt = estimate_constrained_sigmoid(x, y, x0=x0)
+
+        # The fitted curve must reproduce the data well.
+        y_pred = constrained_sigmoid(x, L_opt, R_opt, tau_opt, x0=x0)
+        assert np.allclose(y_pred, y, atol=0.05)
+
+        # And the parameters must be close to the true ones.
+        assert L_opt == pytest.approx(L_true, rel=0.1)
+        assert R_opt == pytest.approx(R_true, rel=0.1)
+        assert tau_opt == pytest.approx(tau_true, rel=0.1)
+
+    def test_fit_curve_stays_above_data(self):
+        """Hard constraint of the model: the fit must not dip below y."""
+        L_true, R_true, tau_true = 3.0, 1.0, 0.8
+        x = np.linspace(-4.0, 4.0, 41)
+        y = constrained_sigmoid(x, L_true, R_true, tau_true)
+
+        L_opt, R_opt, tau_opt = estimate_constrained_sigmoid(x, y)
+
+        y_pred = constrained_sigmoid(x, L_opt, R_opt, tau_opt)
+        assert np.all(y_pred >= y - 1e-6)
+
+    def test_zero_range_returns_fallback(self, capsys):
+        """All x coincide: no crash, warning printed, tau = tau_min."""
+        x = np.array([1.0, 1.0, 1.0])
+        y = np.array([1.0, 2.0, 3.0])
+
+        L_opt, R_opt, tau_opt = estimate_constrained_sigmoid(x, y)
+
+        assert tau_opt == pytest.approx(1e-6)
+        assert np.isfinite(L_opt)
+        assert np.isfinite(R_opt)
+
+        captured = capsys.readouterr()
+        assert "zero range" in captured.out
+
+    def test_tiny_range_does_not_crash(self):
+        """
+        x_range = 1e-8 < tau_min = 1e-6: the defensive guard
+        (tau_max = max(x_range*10, tau_min*10)) must keep the bounds
+        valid and prevent minimize_scalar from raising.
+        """
+        x = np.array([0.0, 1e-8])
+        y = np.array([1.0, 2.0])
+
+        L_opt, R_opt, tau_opt = estimate_constrained_sigmoid(x, y)
+
+        assert np.isfinite(L_opt)
+        assert np.isfinite(R_opt)
+        assert tau_opt > 0
+
+    def test_empty_input_raises(self):
+        with pytest.raises(ValueError, match="non-empty"):
+            estimate_constrained_sigmoid(np.array([]), np.array([]))
+
+    def test_shape_mismatch_raises(self):
+        with pytest.raises(ValueError, match="same shape"):
+            estimate_constrained_sigmoid(
+                np.array([1.0, 2.0, 3.0]),
+                np.array([1.0, 2.0]),
+            )
+
+    def test_non_finite_x_raises(self):
+        with pytest.raises(ValueError, match="finite"):
+            estimate_constrained_sigmoid(
+                np.array([0.0, np.nan, 1.0]),
+                np.array([1.0, 2.0, 3.0]),
+            )
+
+    def test_non_finite_y_raises(self):
+        with pytest.raises(ValueError, match="finite"):
+            estimate_constrained_sigmoid(
+                np.array([0.0, 1.0, 2.0]),
+                np.array([1.0, np.inf, 3.0]),
+            )
