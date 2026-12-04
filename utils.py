@@ -5,9 +5,9 @@ Utility generali: funzioni interattive (ask_*), get_git_hash, find_methods.
 
 import os
 import subprocess
-from typing import List, Optional, Tuple
 
-def ask_yes_no(prompt: str, default: Optional[bool] = None) -> bool:
+
+def ask_yes_no(prompt: str, default: bool | None = None) -> bool:
     default_prompt = ""
     if default is True:
         default_prompt = " (Y/n)"
@@ -25,7 +25,7 @@ def ask_yes_no(prompt: str, default: Optional[bool] = None) -> bool:
             return False
         print("Rispondi con y o n.")
 
-def ask_int(prompt: str, min_val: int = None, max_val: int = None, default: Optional[int] = None) -> int:
+def ask_int(prompt: str, min_val: int | None = None, max_val: int | None = None, default: int | None = None) -> int:
     default_prompt = f" (default {default})" if default is not None else ""
     while True:
         answer = input(f"{prompt}{default_prompt}: ").strip()
@@ -43,7 +43,7 @@ def ask_int(prompt: str, min_val: int = None, max_val: int = None, default: Opti
         except ValueError:
             print("Inserire un numero intero.")
 
-def ask_float(prompt: str, min_val: float = None, max_val: float = None, default: Optional[float] = None) -> float:
+def ask_float(prompt: str, min_val: float | None = None, max_val: float | None = None, default: float | None = None) -> float:
     default_prompt = f" (default {default})" if default is not None else ""
     while True:
         answer = input(f"{prompt}{default_prompt}: ").strip()
@@ -61,7 +61,7 @@ def ask_float(prompt: str, min_val: float = None, max_val: float = None, default
         except ValueError:
             print("Inserire un numero.")
 
-def ask_choice(prompt: str, choices: List[str], default: Optional[str] = None) -> str:
+def ask_choice(prompt: str, choices: list[str], default: str | None = None) -> str:
     for i, c in enumerate(choices, 1):
         print(f"  {i}. {c}")
     while True:
@@ -76,7 +76,7 @@ def ask_choice(prompt: str, choices: List[str], default: Optional[str] = None) -
             pass
         print("Invalid choice.")
 
-def ask_user_for_ppm_range(default_start=None, default_end=None) -> Tuple[float, float]:
+def ask_user_for_ppm_range(default_start=None, default_end=None) -> tuple[float, float]:
     while True:
         try:
             start_prompt = "Enter the minimum ppm (start)"
@@ -123,9 +123,12 @@ def get_git_hash(short=True):
         if dirty != 0:
             hash_ += "-dirty"
         return hash_
-    except Exception:
+    except Exception:  # noqa: BLE001
+        # Intentional broad catch: get_git_hash must never raise and should
+        # gracefully degrade to "unknown" (missing git, no repo, permissions,
+        # decode errors, etc.).
         return "unknown"
-
+    
 def find_methods(obj, path=""):
     """Return list of (path, object_repr) for any method or function found."""
     issues = []
