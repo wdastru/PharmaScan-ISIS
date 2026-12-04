@@ -44,6 +44,16 @@ def replace_zero_delta(sat_trans_hz, delta):
             min_negative_val = val
             min_negative_idx = idx
     
+    if min_positive_idx is None or min_negative_idx is None:
+        raise ValueError(
+            f"Cannot compute zero-delta correction: need at least one "
+            f"positive and one negative saturation frequency besides the "
+            f"on-resonance point at idx {zero_idx}. "
+            f"Got positive_idx={min_positive_idx}, "
+            f"negative_idx={min_negative_idx}, "
+            f"sat_trans_hz={list(sat_trans_hz)}."
+        )
+
     # Calculate the mean of their corresponding delta values
     mean_delta = (delta[min_positive_idx] + delta[min_negative_idx]) / 2
     
