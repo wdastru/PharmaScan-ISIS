@@ -1,9 +1,11 @@
-import numpy as np
+from typing import Any
+
 import nmrglue as ng
-from typing import Optional, Dict, List, Tuple, Any
+import numpy as np
 from termcolor import colored
 
 from phasing import phase_spectra_auto
+
 
 # ----------------------------------------------------------------------
 # Ricerca massimi e normalizzazione
@@ -14,8 +16,8 @@ def next_power_of_2(n):
     return 1 << (n - 1).bit_length()
 
 def find_maximum(arr: np.ndarray,
-               start: Optional[int] = None,
-               end: Optional[int] = None) -> Tuple[float, int]:
+               start: int | None = None,
+               end: int | None = None) -> tuple[float, int]:
     """
     Find the maximum value and its index in a slice of the array.
 
@@ -43,18 +45,16 @@ def find_maximum(arr: np.ndarray,
     return float(max_val), int(max_idx)
 
 def find_max_vals(spectra, start_idx, end_idx):
-    max_vals: List[float] = []
-    max_indexes: List[int] = []
+    max_vals: list[float] = []
+    max_indexes: list[int] = []
     global_max: float = float('-inf')
     global_min: float = float('inf')
     val: float = 0.0
     idx: int = 0
-    for exp_idx, spec in spectra.items():
+    for spec in spectra.values():
         val, idx = find_maximum(np.real(spec), start=start_idx, end=end_idx)
-        if val > global_max:
-            global_max = val
-        if val < global_min:
-            global_min = val
+        global_max = max(global_max, val)
+        global_min = min(global_min, val)
         max_vals.append(val)
         max_indexes.append(idx)
     
@@ -100,7 +100,7 @@ def prepare_spectra(
     dic: dict,
     n_exp: int,
     lb_Hz: float = 0.005,
-) -> Dict[int, np.ndarray]:
+) -> dict[int, np.ndarray]:
     """
     Digital filter removal, zero-fill, EM apodization, FFT.
 
@@ -112,7 +112,7 @@ def prepare_spectra(
     visual sign of the displayed axis.
     """
     lb = lb_Hz / dic.copy().get("acqus", {}).get("SW_h", 1.0)
-    unphased: Dict[int, np.ndarray] = {}
+    unphased: dict[int, np.ndarray] = {}
     for exp_idx in range(n_exp):
         fid = data[exp_idx, :]
         fid = ng.bruker.remove_digital_filter(dic, data=fid)
@@ -126,7 +126,7 @@ def process_spectra(
     dic: dict,
     n_exp: int,
     lb_Hz: float = 0.005,
-) -> Dict[int, np.ndarray]:
+) -> dict[int, np.ndarray]:
     """
     Backward-compat wrapper: prepare + auto-phase. Output identical to
     the pre-split process_spectra().
