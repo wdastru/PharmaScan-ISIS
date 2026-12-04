@@ -91,8 +91,7 @@ def process_zspectrum_and_integrals(max_vals, zero_corrected_ppm) -> dict[str, A
     x_fit_ppm = np.linspace(min(zero_corrected_ppm), max(zero_corrected_ppm), N_POINTS_FIT)
 
     # 4. Sigmoid envelope
-    L, R, tau = estimate_constrained_sigmoid(zero_corrected_ppm, y_raw_sorted,
-                                             fix_center=True, x0_fixed=0.0)
+    L, R, tau = estimate_constrained_sigmoid(zero_corrected_ppm, y_raw_sorted, x0=0.0)
     y_sigmoid = constrained_sigmoid(x_fit_ppm, L, R, tau)
     sigmoid_env = {"L": L, "R": R, "tau": tau, "x": x_fit_ppm, "y": y_sigmoid,
                    "fit_label": f'Sigmoid (L={L:.3f}, R={R:.3f}, τ={tau:.3f})',

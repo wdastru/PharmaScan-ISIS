@@ -167,44 +167,114 @@ def estimate_constrained_lorentzian(x_data, y_data):
 def constrained_sigmoid(x, L, R, tau, x0=0.0):
     return R + (L - R) / (1.0 + np.exp(-(x - x0) / tau))
 
-def estimate_constrained_sigmoid(x_data, y_data, fix_center=True, x0_fixed=0.0):
-    x = np.asarray(x_data)
-    y = np.asarray(y_data)
-    x0 = x0_fixed
+def estimate_constrained_sigmoid(x_data, y_data, x0=0.0):
+    """
+    Fit a constrained sigmoid envelope to the data.
+
+    The model is
+        y = R + (L - R) / (1 + exp(-(x - x0) / tau))
+    with L, R >= 0 and the additional constraint that the model
+    stays above every data point. The center x0 is fixed; only
+    L, R, and tau are optimized.
+
+    Parameters
+    ----------
+    x_data, y_data : array-like
+        Data points. Must be non-empty, same shape, and contain only
+        finite values.
+    x0 : float
+        Fixed sigmoid center, in the same units as x_data.
+
+    Returns
+    -------
+    tuple[float, float, float]
+        (L_opt, R_opt, tau_opt).
+    """
+    x = np.asarray(x_data, dtype=float)
+    y = np.asarray(y_data, dtype=float)
+
+    if x.size == 0 or y.size == 0:
+        raise ValueError("x_data and y_data must be non-empty.")
+    if x.shape != y.shape:
+        raise ValueError(
+            f"x_data and y_data must have the same shape, "
+            f"got {x.shape} and {y.shape}."
+        )
+    if not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)):
+        raise ValueError("x_data and y_data must contain only finite values.")
+
     def solve_LR_for_tau(tau):
         z = 1.0 / (1.0 + np.exp(-(x - x0) / tau))
+
         def mse(params):
             L, R = params
             y_pred = L * z + R * (1 - z)
-            return np.sum((y_pred - y)**2)
+            return np.sum((y_pred - y) ** 2)
+
         constraints = []
         for i in range(len(x)):
             A_i = np.array([z[i], 1 - z[i]])
             b_i = y[i]
-            constraints.append({'type': 'ineq', 'fun': lambda p, A=A_i, b=b_i: A[0]*p[0] + A[1]*p[1] - b})
+            constraints.append({
+                'type': 'ineq',
+                'fun': lambda p, A=A_i, b=b_i: A[0] * p[0] + A[1] * p[1] - b,
+            })
+
         mask_left = x > x0
         mask_right = x < x0
         L0 = np.max(y[mask_right]) if np.any(mask_right) else np.max(y)
         R0 = np.max(y[mask_left]) if np.any(mask_left) else np.max(y)
-        res = minimize(mse, [L0, R0], method='SLSQP', constraints=constraints,
-                       bounds=[(0, None), (0, None)], options={'maxiter': 1000})
+
+        res = minimize(
+            mse, [L0, R0], method='SLSQP',
+            constraints=constraints,
+            bounds=[(0, None), (0, None)],
+            options={'maxiter': 1000},
+        )
         if res.success:
             return res.x[0], res.x[1], res.fun
-        else:
-            L = R = np.max(y)
-            return L, R, np.sum((np.full_like(y, L) - y)**2)
+
+        L = R = np.max(y)
+        return L, R, np.sum((np.full_like(y, L) - y) ** 2)
+
     def objective_tau(tau):
         if tau <= 0:
             return np.inf
         _, _, err = solve_LR_for_tau(tau)
         return err
+
     tau_min = 1e-6
-    tau_max = np.ptp(x) * 10
-    res_tau = minimize_scalar(objective_tau, bounds=(tau_min, tau_max), method='bounded')
+    x_range = float(np.ptp(x))
+
+    if x_range <= 0.0:
+        # All x points coincide: the sigmoid reduces to a constant, so
+        # tau is not identifiable. Use a tiny positive tau (~step) and
+        # let solve_LR_for_tau fit L and R. This avoids an inverted
+        # bounds error in minimize_scalar.
+        tau_opt = tau_min
+        print(colored(
+            f"Warning: x has zero range; using fallback tau={tau_opt:.2e}.",
+            "yellow", attrs=["bold"],
+        ))
+        L_opt, R_opt, _ = solve_LR_for_tau(tau_opt)
+        return L_opt, R_opt, tau_opt
+
+    # Defensive guard: tau_max must be strictly greater than tau_min,
+    # even for extremely small (but non-zero) x_range.
+    tau_max = max(x_range * 10.0, tau_min * 10.0)
+
+    res_tau = minimize_scalar(
+        objective_tau, bounds=(tau_min, tau_max), method='bounded',
+    )
     if res_tau.success:
-        tau_opt = res_tau.x
+        tau_opt = float(res_tau.x)
     else:
-        tau_opt = np.ptp(x) / 4
-        print(colored(f"Warning: optimization for tau failed, using fallback tau={tau_opt:.4f}", "yellow", attrs=["bold"]))
+        tau_opt = x_range / 4.0
+        print(colored(
+            f"Warning: optimization for tau failed, using fallback tau={tau_opt:.4f}",
+            "yellow", attrs=["bold"],
+        ))
+
     L_opt, R_opt, _ = solve_LR_for_tau(tau_opt)
+
     return L_opt, R_opt, tau_opt
