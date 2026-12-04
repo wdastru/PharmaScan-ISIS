@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-from termcolor import colored
 
 from constants import CACHE_VERSION, OUTPUT_DIR
 

@@ -21,7 +21,6 @@ plotting.py can import them without duplicating color definitions.
 
 import matplotlib as mpl
 
-
 # ----------------------------------------------------------------------
 # Palettes
 # ----------------------------------------------------------------------

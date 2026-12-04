@@ -9,12 +9,10 @@ import os
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 from termcolor import colored
 
 from constants import (
     CONFIG_DIR,
-    OUTPUT_DIR,
     get_default_metabolite_regions,
     get_default_visibility,
 )
@@ -106,7 +104,11 @@ def load_config(name: str) -> dict[str, Any]:
                 if "files" in grp:
                     grp["files"] = [Path(p) for p in grp.get("files", [])]
         return config
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
+        # Intentional broad catch: load_config must never crash the app on a
+        # malformed config (JSON decode errors, bad path types, missing keys,
+        # I/O failures). Returning {} forces the caller to rebuild the config
+        # interactively via ensure_complete_config.
         print(colored(
             f"Errore nel caricamento della configurazione '{name}': {e}", "red", attrs=["bold"])
         )
@@ -135,7 +137,9 @@ def save_config(name: str, config: dict[str, Any]) -> None:
         with open(config_path, "w") as f:
             json.dump(to_save, f, indent=4)
         print(f"Configurazione salvata come '{name}'")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
+        # Intentional broad catch: save_config should report any failure to the
+        # user without aborting (permissions, disk full, non-serializable data).
         print(colored(
             f"Errore nel salvataggio: {e}", "red", attrs=["bold"])
         )
@@ -322,10 +326,7 @@ def ensure_complete_config(config_name: str, config_data: dict[str, Any]) -> dic
                     grp.setdefault("files", []).append(select_text_file())
                     grp.setdefault("BF1", []).append(float(input("Enter BF1 value for this file (MHz): ")))
             modified = True
-        elif grp.get("files"):
-            # Only text groups reach this branch: the enforcement above cleared
-            # folders/topspin_folders. Check that BF1 is present and in sync.
-            if "BF1" not in grp or len(grp["BF1"]) != len(grp["files"]):
+        elif grp.get("files") and ("BF1" not in grp or len(grp["BF1"]) != len(grp["files"])):
                 print(f"Group '{grp['label']}' has text files but missing or mismatched BF1 values.")
                 bf1_values = []
                 for f in grp["files"]:
@@ -463,7 +464,10 @@ def ensure_complete_config(config_name: str, config_data: dict[str, Any]) -> dic
                     region["height"] = [0.0, None]
                     modified = True
             else:
-                raise ValueError(f"Invalid metabolite region definition for '{name}'")
+                raise TypeError(
+                    f"Invalid metabolite region definition for '{name}': "
+                    f"expected list or dict, got {type(region).__name__}."
+                )
     
     # ---------- Save if modified ----------
     if modified and config_name:
