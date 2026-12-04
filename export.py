@@ -106,10 +106,8 @@ def save_analysis_results(config_name: str, analysis_results: dict) -> None:
     ensure_output_dir()
 
     # Lavora su una copia: analysis_results in memoria resta intatto.
-    # Questo rende il salvataggio indipendente dall'ordine delle chiamate
-    # (save_cache / save_analysis_results) e impedisce che il dedup
-    # distrugga i dati usati dal ramo cache.
-    to_save = copy.deepcopy(replace_uc_objects(analysis_results))
+    # replace_uc_objects muta in place, quindi il deepcopy deve avvenire PRIMA.
+    to_save = replace_uc_objects(copy.deepcopy(analysis_results))
     to_save["__schema__"] = "dedup_x_v3"
     to_save["__cache_version__"] = CACHE_VERSION
     dedup_x(to_save)
