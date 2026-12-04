@@ -1,16 +1,25 @@
-import numpy as np
-from typing import Dict, Any, Optional
-from termcolor import colored
-from scipy.interpolate import PchipInterpolator
+import sys
+from typing import Any
 
-from fitting import constrained_lorentzian, constrained_sigmoid, estimate_constrained_lorentzian, estimate_constrained_sigmoid, spline_fit
+import numpy as np
+from scipy.interpolate import PchipInterpolator
+from termcolor import colored
+
 from config import METABOLITE_REGIONS
 from constants import N_POINTS_FIT
+from fitting import (
+    constrained_lorentzian,
+    constrained_sigmoid,
+    estimate_constrained_lorentzian,
+    estimate_constrained_sigmoid,
+    spline_fit,
+)
+
 
 # ----------------------------------------------------------------------
 # Integrali sulle regioni
 # ----------------------------------------------------------------------
-def compute_regions_integrals(x_fit: np.ndarray, y_fit: np.ndarray) -> Dict[str, float]:
+def compute_regions_integrals(x_fit: np.ndarray, y_fit: np.ndarray) -> dict[str, float]:
     """
     Calcola gli integrali di regione per tutte le regioni definite in METABOLITE_REGIONS.
     Aggiunge i valori esatti dei bordi (start, end) all'array x per una maggiore precisione.
@@ -35,7 +44,7 @@ def compute_regions_integrals(x_fit: np.ndarray, y_fit: np.ndarray) -> Dict[str,
             start, end = region["ppm"]
         else:
             print(colored(f"Region {name} is not defined properly. Aborting.", "red"))
-            exit(1)
+            sys.exit(1)
 
         # Trova i punti all'interno dell'intervallo
         mask = (x_fit >= start) & (x_fit <= end)
@@ -68,7 +77,7 @@ def compute_regions_integrals(x_fit: np.ndarray, y_fit: np.ndarray) -> Dict[str,
 # ----------------------------------------------------------------------
 # Pipeline per un singolo z-spectrum
 # ----------------------------------------------------------------------
-def process_zspectrum_and_integrals(max_vals, zero_corrected_ppm) -> Dict[str, Any]:
+def process_zspectrum_and_integrals(max_vals, zero_corrected_ppm) -> dict[str, Any]:
     """Fit envelopes, spline, compute difference and integrals for one dataset."""
     
     # 2. Sort
@@ -150,7 +159,7 @@ def process_zspectrum_and_integrals(max_vals, zero_corrected_ppm) -> Dict[str, A
 # Differenze replicate e griglia comune
 # ----------------------------------------------------------------------
 def build_common_ppm_grid(
-    experiments: Dict[str, Any],
+    experiments: dict[str, Any],
     n_points: int = N_POINTS_FIT,
 ) -> np.ndarray:
     """
@@ -224,11 +233,11 @@ def build_common_ppm_grid(
     return np.linspace(common_min, common_max, n_points)
 
 def collect_replicate_differences(
-    experiments: Dict[str, Any],
-    x_fit_ppm: Optional[np.ndarray] = None,
+    experiments: dict[str, Any],
+    x_fit_ppm: np.ndarray | None = None,
     n_points: int = N_POINTS_FIT,
     compute_integrals: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Reconstruct the difference curve (Lorentzian – spline) for each replicate
     on a common ppm grid, then compute the mean and SEM.
@@ -253,7 +262,7 @@ def collect_replicate_differences(
         x_fit_ppm = build_common_ppm_grid(experiments, n_points=n_points)
 
     y_diff_common, y_lorentzian_common, y_spline_common, y_corrected_common = [], [], [], []
-    for key, entry in experiments.items():
+    for entry in experiments.values():
         ppm = np.asarray(entry["zero_corrected_ppm"])
         sig = np.asarray(entry["sigmoid_corrected"])
         A, gamma, y_min = entry["A"], entry["gamma"], entry["y_min"]
