@@ -109,54 +109,50 @@ def constrained_lorentzian(x, A, gamma, y_min):
         return np.full_like(x, A)
     return A - (A - y_min) * gamma**2 / (gamma**2 + x**2)
 
-def estimate_constrained_lorentzian(x_data, y_data):
-    def error_for_A(A):
-        if A < y_max:
-            return np.inf
-        gamma_max = np.inf
-        for xi, yi in zip(x, y):
-            if xi == 0.0 or yi == 0:
-                continue
+def _gamma_upper_bound(A, x, y, y_min):
+    """Upper bound for gamma such that the Lorentzian stays ≥ y_min at all data points."""
+    gamma_max = np.inf
+    for xi, yi in zip(x, y):
+        if xi == 0.0 or yi == 0.0 or yi <= y_min:
+            continue
+        bound_sq = (A - yi) / (yi - y_min) * xi**2
+        if bound_sq <= 0:
+            return 0.0
+        gamma_max = min(gamma_max, np.sqrt(bound_sq))
+    return gamma_max
 
-            if yi <= y_min:
-                continue
-            bound_sq = (A - yi) / (yi - y_min) * xi**2
-            if bound_sq <= 0:
-                return np.inf
-            gamma_max = min(gamma_max, np.sqrt(bound_sq))
-        
-        if gamma_max <= 0.0:
-            return np.inf
-        
-        def mse(gamma):
-            if gamma == 0.0:
-                y_pred = np.full_like(x, A)
-            else:
-                y_pred = A - (A - y_min) * gamma**2 / (gamma**2 + x**2)
-            return np.sum((y_pred - y)**2)
-        
-        res = minimize_scalar(mse, bounds=(0.0, gamma_max), method='bounded')
-        return res.fun
-    
+def estimate_constrained_lorentzian(x_data, y_data):
     x = np.asarray(x_data)
     y = np.asarray(y_data)
     y_min = np.min(y)
     y_max = np.max(y)
     if y_max == y_min:
         return y_max, 0.0
-    
-    upper_A = y_max + 5 * (y_max - y_min) if y_max > y_min else y_max + 1.0
-    res_A = minimize_scalar(error_for_A, bounds=(y_max, upper_A), method='bounded')
+
+    upper_A = y_max + 5 * (y_max - y_min)
+
+    def error_for_A(A):
+        if A < y_max:
+            return np.inf
+        gamma_max = _gamma_upper_bound(A, x, y, y_min)
+        if gamma_max <= 0.0:
+            return np.inf
+
+        def mse(gamma):
+            if gamma == 0.0:
+                y_pred = np.full_like(x, A)
+            else:
+                y_pred = A - (A - y_min) * gamma**2 / (gamma**2 + x**2)
+            return np.sum((y_pred - y)**2)
+
+        return minimize_scalar(mse, bounds=(0.0, gamma_max), method="bounded").fun
+
+    res_A = minimize_scalar(error_for_A, bounds=(y_max, upper_A), method="bounded")
     best_A = res_A.x
-    gamma_max = np.inf
-    for xi, yi in zip(x, y):
-        if xi == 0.0 or yi == 0:
-            continue
-        
-        if yi <= y_min:
-            continue
-        bound_sq = (best_A - yi) / (yi - y_min) * xi**2
-        gamma_max = min(gamma_max, np.sqrt(bound_sq))
+
+    gamma_max = _gamma_upper_bound(best_A, x, y, y_min)
+    if gamma_max <= 0.0:
+        return best_A, 0.0
 
     def mse(gamma):
         if gamma == 0.0:
@@ -164,9 +160,8 @@ def estimate_constrained_lorentzian(x_data, y_data):
         else:
             y_pred = best_A - (best_A - y_min) * gamma**2 / (gamma**2 + x**2)
         return np.sum((y_pred - y)**2)
-    
-    res_gamma = minimize_scalar(mse, bounds=(0.0, gamma_max), method='bounded')
-    best_gamma = res_gamma.x
+
+    best_gamma = minimize_scalar(mse, bounds=(0.0, gamma_max), method="bounded").x
     return best_A, best_gamma
 
 def constrained_sigmoid(x, L, R, tau, x0=0.0):
