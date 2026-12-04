@@ -1,30 +1,34 @@
 # test_reader_ng.py
-import numpy as np
-import nmrglue as ng
-import pytest
-import matplotlib.pyplot as plt
 import matplotlib
+import matplotlib.pyplot as plt
+import nmrglue as ng
+import numpy as np
+import pytest
+
 matplotlib.use("Agg")
+from statistics import _compute_group_stats
+
 from matplotlib.backend_bases import FigureCanvasBase
 from scipy.integrate import simpson
 from scipy.interpolate import PchipInterpolator
-import phasing
 
+import phasing
 from config import _enforce_pure_group_sources, _resolve_group_source
-from constants import (
-    N_POINTS_FIT,
-    get_default_metabolite_regions
-)
+from constants import N_POINTS_FIT, get_default_metabolite_regions
 from data_io import parameter_extract, rebuild_unit_conversion
 from fitting import (
-    spline_fit,
     constrained_lorentzian,
+    spline_fit,
 )
-from zspectrum import compute_regions_integrals, build_common_ppm_grid, collect_replicate_differences
-from phasing import _apply_phase_pivot, _auto_phase_to_pivot, _set_nmr_axis_orientation
-from spectral_processing import find_maximum, prepare_spectra, ppm_to_index
-from statistics import _compute_group_stats
 from frequency_correction import replace_zero_delta
+from phasing import _apply_phase_pivot, _auto_phase_to_pivot, _set_nmr_axis_orientation
+from spectral_processing import find_maximum, ppm_to_index, prepare_spectra
+from zspectrum import (
+    build_common_ppm_grid,
+    collect_replicate_differences,
+    compute_regions_integrals,
+)
+
 
 # ----------------------------------------------------------------------
 # Tests for find_maximum
@@ -1091,7 +1095,7 @@ class TestPhaseSpectraSlider:
         """Accepted manual phase must propagate to subsequent spectra."""
 
         unphased, ppm_axis = phasing_data
-        sliders, buttons, actions = gui_controller
+        _, _, actions = gui_controller
 
         def correct_first_spectrum(sliders, buttons):
 
@@ -1164,7 +1168,7 @@ class TestPhaseSpectraSlider:
             """Apply to all must phase every remaining spectrum."""
 
             unphased, ppm_axis = phasing_data
-            sliders, buttons, actions = gui_controller
+            _, _, actions = gui_controller
 
             def apply_to_all(sliders, buttons):
 
@@ -1217,7 +1221,7 @@ class TestPhaseSpectraSlider:
             """Accepting autophase must not activate manual propagation."""
 
             unphased, ppm_axis = phasing_data
-            sliders, buttons, actions = gui_controller
+            _, _, actions = gui_controller
 
             actions.extend([
                 lambda s, b: b["Accept"](None),
