@@ -1561,3 +1561,41 @@ class TestEstimateConstrainedSigmoid:
                 np.array([0.0, 1.0, 2.0]),
                 np.array([1.0, np.inf, 3.0]),
             )
+
+# ----------------------------------------------------------------------
+# Tests for constrained_sigmoid
+# ----------------------------------------------------------------------
+class TestConstrainedSigmoid:
+    """Pure-function tests for the constrained sigmoid model."""
+
+    def test_rejects_zero_tau(self):
+        """tau=0 would be a step function, not representable in closed form."""
+        with pytest.raises(ValueError, match="tau > 0"):
+            constrained_sigmoid(np.array([0.0, 1.0]), 2.0, 0.5, 0.0)
+
+    def test_rejects_negative_tau(self):
+        with pytest.raises(ValueError, match="tau > 0"):
+            constrained_sigmoid(np.array([0.0, 1.0]), 2.0, 0.5, -1.0)
+
+    # (opzionale, ma a costo quasi zero)
+
+    def test_asymptotes(self):
+        """As x -> +inf the curve tends to L; as x -> -inf, to R."""
+        x = np.array([-100.0, 100.0])
+        y = constrained_sigmoid(x, L=2.0, R=0.5, tau=1.0, x0=0.0)
+        assert y[0] == pytest.approx(0.5, abs=1e-10)
+        assert y[1] == pytest.approx(2.0, abs=1e-10)
+
+    def test_center_value_is_midpoint(self):
+        """At x == x0 the sigmoid equals (L + R) / 2."""
+        y = constrained_sigmoid(np.array([0.0]), L=2.0, R=0.5, tau=1.0, x0=0.0)
+        assert y[0] == pytest.approx((2.0 + 0.5) / 2.0)
+
+    def test_x0_shifts_curve(self):
+        """Changing x0 by d shifts the curve by d along x."""
+        x = np.linspace(-5.0, 5.0, 21)
+        y1 = constrained_sigmoid(x, 2.0, 0.5, 1.0, x0=1.0)
+        # y1(x) == y0(x - 1) per ogni x
+        y0_shifted = constrained_sigmoid(x - 1.0, 2.0, 0.5, 1.0, x0=0.0)
+        assert np.allclose(y1, y0_shifted)
+        

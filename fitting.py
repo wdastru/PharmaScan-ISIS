@@ -165,6 +165,11 @@ def estimate_constrained_lorentzian(x_data, y_data):
     return best_A, best_gamma
 
 def constrained_sigmoid(x, L, R, tau, x0=0.0):
+    if tau <= 0:
+        raise ValueError(
+            f"constrained_sigmoid requires tau > 0, got tau={tau}. "
+            f"Use estimate_constrained_sigmoid, which enforces tau >= 1e-6."
+        )
     return R + (L - R) / (1.0 + np.exp(-(x - x0) / tau))
 
 def estimate_constrained_sigmoid(x_data, y_data, x0=0.0):
