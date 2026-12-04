@@ -10,25 +10,36 @@ Supports multiple groups (reference + any number of sample groups).
 """
 
 import copy
+from statistics import _compute_group_stats, _compute_pvalues
+from typing import Any
+
+import matplotlib.pyplot as plt
 import nmrglue as ng
 import numpy as np
-import matplotlib.pyplot as plt
-from typing import Dict, Any
 from termcolor import colored
 
-from constants import CACHE_DIR, get_default_visibility, BRUKER_SOURCE_TYPES
-from export import save_analysis_results
-from config import METABOLITE_REGIONS, _resolve_group_source, select_or_create_config, ensure_complete_config
-from plotting import ( plot_group_difference, plot_group_breakdown, plot_spectra, plot_groups_comparison, 
-    plot_z_spectrum, plot_all_z_spectra, group_color
-)
 from cache import load_cache, save_cache
+from config import (
+    METABOLITE_REGIONS,
+    _resolve_group_source,
+    ensure_complete_config,
+    select_or_create_config,
+)
+from constants import BRUKER_SOURCE_TYPES, CACHE_DIR, get_default_visibility
+from export import save_analysis_results
 from pipeline import process_bruker_folder, process_text_file
+from plotting import (
+    group_color,
+    plot_all_z_spectra,
+    plot_group_breakdown,
+    plot_group_difference,
+    plot_groups_comparison,
+    plot_spectra,
+    plot_z_spectrum,
+)
+from theme import apply_theme
 from utils import ask_yes_no, get_git_hash
 from zspectrum import collect_replicate_differences
-from statistics import _compute_group_stats, _compute_pvalues
-
-from theme import apply_theme
 
 print(f"Using nmrglue version: {ng.__version__}")
 
@@ -37,13 +48,12 @@ CACHE_DIR.mkdir(exist_ok=True)
 # ----------------------------------------------------------------------
 # Core analysis routine
 # ----------------------------------------------------------------------
-def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
+def run_analysis(config_name: str, config: dict[str, Any]) -> None:
     METABOLITE_REGIONS.clear()
     METABOLITE_REGIONS.update(copy.deepcopy(config["metabolite_regions"]))
     plt.ion()
 
     groups = config["groups"]
-    lb_Hz = config["lb_Hz"]
     state = {
         "ppm_missing": config.get("ppm_missing", False),
         "start_ppm":   config.get("start_ppm"),
@@ -51,7 +61,7 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
     }
 
     # Struttura di lavoro annidata: gruppo -> esperimenti + summary + p_values
-    groups_data: Dict[str, Dict[str, Any]] = {
+    groups_data: dict[str, dict[str, Any]] = {
         grp["label"]: {
             "is_reference": grp.get("is_reference", False),
             "experiments":  {},
@@ -61,7 +71,7 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
         for grp in groups
     }
     # Metadati per-gruppo (solo per i controlli di consistenza di work_offset_hz)
-    group_meta: Dict[str, Dict[str, Any]] = {grp["label"]: {} for grp in groups}
+    group_meta: dict[str, dict[str, Any]] = {grp["label"]: {} for grp in groups}
 
     # Contenitore finale, assemblato alla fine del ramo live
     analysis_results: dict = {}
@@ -233,14 +243,19 @@ def run_analysis(config_name: str, config: Dict[str, Any]) -> None:
                         existing_keys=experiments.keys(),
                     )
 
-                except Exception as e:
-                    print(colored(
-                        f"Error processing file {entry}: {e}",
-                        "red",
-                        attrs=["bold"],
-                    ))
+                except Exception as e:  # noqa: BLE001
+                    # Intentional broad catch: a failed experiment must not
+                    # interrupt the processing of the remaining files.
+                    print(
+                        colored(
+                            f"Error processing file {entry}: "
+                            f"{type(e).__name__}: {e}",
+                            "red",
+                            attrs=["bold"],
+                        )
+                    )
                     continue
-
+                
                 experiments[key] = exp_entry
 
         # ---------- Summary del gruppo ----------
